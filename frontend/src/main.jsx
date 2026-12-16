@@ -10,6 +10,11 @@ import {
 } from "./InfoPages.jsx";
 
 const path = window.location.pathname.replace(/\/+$/, "") || "/";
+// The admin Netlify site sets VITE_APP_MODE=admin. The custom hostname is
+// also recognised so the same build works once admin.pankhojo.in is connected.
+const isAdminApp =
+    import.meta.env.VITE_APP_MODE === "admin" ||
+    window.location.hostname.toLowerCase() === "admin.pankhojo.in";
 const pages = {
     "/how-pankhojo-works": HowItWorksPage,
     "/pan-number-guide": PanGuidePage,
@@ -21,7 +26,7 @@ const pages = {
 };
 
 let Root = App;
-if (path.startsWith("/admin")) Root = AdminDashboard;
+if (isAdminApp || path.startsWith("/admin")) Root = AdminDashboard;
 else if (path === "/payment-return") Root = CashfreeReturn;
 else if (pages[path]) Root = pages[path];
 else if (path !== "/") Root = NotFoundPage;
@@ -29,7 +34,7 @@ else if (path !== "/") Root = NotFoundPage;
 const prerenderedPaths = new Set(["/", ...Object.keys(pages)]);
 const appTree = <StrictMode><Root /></StrictMode>;
 
-if (prerenderedPaths.has(path) && !path.startsWith("/admin")) {
+if (prerenderedPaths.has(path) && !path.startsWith("/admin") && !isAdminApp) {
     hydrateRoot(document.getElementById("root"), appTree);
 } else {
     createRoot(document.getElementById("root")).render(appTree);
