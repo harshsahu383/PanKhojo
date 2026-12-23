@@ -2,6 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { paymentReference as newPaymentReference } from '../utils/reference.js';
 import { CHECKOUT_COOKIE, newSession, sessionHash, setSession } from '../utils/session.js';
 import { customerSchema } from '../utils/validation.js';
+import { preview } from "../config/records.js";
 import { z } from 'zod';
 import { encryptAadhaar } from '../utils/aadhaar.crypto.js';
 import { sendPaymentReceiptEmail, sendAdminNewRequestEmail } from '../services/email.service.js';
@@ -26,9 +27,19 @@ async function cashfreeFetch(path, options = {}) {
   return data;
 }
 
+// Reminders must never ask a customer to pay again while a bank result is unresolved.
+export async function checkoutUnpaid(id) {
+  if (!credentialsReady() || !id) throw new Error("Checkout status unavailable");
+  const path = "/orders/" + encodeURIComponent(id);
+  const order = await cashfreeFetch(path, { method: "GET" });
+  if (!["EXPIRED", "TERMINATED"].includes(order.order_status)) return false;
+  const attempts = await cashfreeFetch(path + "/payments", { method: "GET" });
+  return Array.isArray(attempts) && attempts.every(p => ["FAILED", "USER_DROPPED", "NOT_ATTEMPTED"].includes(p.payment_status));
+}
+
 export const createCashfreeOrder = async (req, res) => {
   if (process.env.CUSTOMER_INTAKE_ENABLED !== 'true') return res.status(503).json({ success: false, message: 'Customer intake is temporarily unavailable.' });
-  if (!credentialsReady()) return res.status(503).json({ success: false, message: 'Payment service is temporarily unavailable.' });
+  if (!preview && !credentialsReady()) return res.status(503).json({ success: false, message: 'Payment service is temporarily unavailable.' });
   if (!process.env.AADHAAR_ENCRYPTION_KEY) return res.status(503).json({ success: false, message: 'Secure request storage is not configured.' });
   const parsed = customerSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ success: false, message: 'Please check the request details and required consent.', errors: parsed.error.flatten().fieldErrors });
@@ -58,7 +69,8 @@ export const createCashfreeOrder = async (req, res) => {
       order_meta: orderMeta, order_note: 'PANKhojo existing PAN finding service',
       order_expiry_time: new Date(Date.now() + CHECKOUT_EXPIRY_MINUTES * 60 * 1000).toISOString()
     };
-    const cfOrder = await cashfreeFetch('/orders', { method: 'POST', body: JSON.stringify(orderBody), idempotencyKey: randomUUID() });
+    const cfOrder = preview ? { order_id: paymentReference, payment_session_id: 'local-preview' }
+      : await cashfreeFetch('/orders', { method: 'POST', body: JSON.stringify(orderBody), idempotencyKey: randomUUID() });
     if (cfOrder.order_id !== paymentReference || !cfOrder.payment_session_id) throw new Error('Cashfree did not return a payment session.');
     const session = newSession();
     await insertCashfreeOrder({ paymentReference, amount: amountPaise, customerPayload: requestPayload, gatewayOrderId: cfOrder.order_id, checkoutHash: session.hash });

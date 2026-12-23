@@ -1,3 +1,4 @@
+import { showRecords } from "./api.js";
 import CookiePreferences from "./components/CookiePreferences.jsx";
 import { useEffect, useState } from "react";
 import {
@@ -171,6 +172,10 @@ export function PrivacyPage() {
     ["Sensitive identity information", "PAN and Aadhaar information is sensitive. Where a lawful basis, required permissions and an authorised processing method have been confirmed, PANKhojo requests the Aadhaar number only—not an Aadhaar photo or document. Never share an Aadhaar OTP, password or account credentials."],
     ["Sharing and service providers", "Information may be handled by hosting, communications, payment or other service providers where necessary for the stated service and permitted by law. Relevant provider roles and safeguards should be explained before live processing. PANKhojo does not sell personal information."],
     ["Security and access", "Reasonable technical and organisational safeguards should be applied, including access restrictions, encryption where appropriate, secure credential handling, audit records and incident response procedures. No online system can be guaranteed to be completely secure."],
+    ...(showRecords ? [
+      ["Completed records and feedback", "Authorized staff can export your request reference, name, contact details, PAN and Aadhaar to a password-protected Excel file. We keep Aadhaar encrypted in the request and linked payment record until a permanent Excel archive has been verified. A separate protected leads workbook includes names and contact details. Optional feedback stays private unless you agree to publication and our team approves it."],
+      ["Optional payment reminder", "If you choose a reminder at the review step, we save your name, mobile and email even if you leave before payment. We check payment status before sending one reminder after 24 hours."],
+    ] : []),
     ["Cookies and sessions", "We use a 30-minute checkout cookie to confirm payment when you return from Cashfree. If cookies are blocked, enter your registered email to check the payment. A separate 30-minute cookie keeps staff signed in. Both contain random identifiers. We save your cookie choice for 180 days and, if you accept, your language preference for up to 180 days after a change. Select Cookie settings in the footer to change your choice or remove the language cookie."],
     ["Retention and deletion", "Personal information should be retained only for the period necessary for the stated purpose, support, disputes and applicable legal requirements. Requests for deletion can be sent to the support email, subject to records that must lawfully be retained."],
     ["Your choices and requests", "You may contact PANKhojo to ask about your information or request correction or deletion where applicable. Withdrawal of consent may mean the service cannot continue if the information is necessary for the request."],

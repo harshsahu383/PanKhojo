@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import "./index.css";
+import { FeedbackForm } from "./components/CustomerFeedback.jsx";
+import { localPreview } from "./api.js";
 import App from "./App.jsx";
 import AdminDashboard from "./AdminDashboard.jsx";
 import CashfreeReturn from "./CashfreeReturn.jsx";
@@ -22,7 +24,7 @@ try {
     sessionStorage.removeItem("pankhojo_cashfree_payment");
 } catch { /* Storage may be disabled. */ }
 
-if (isAdminApp || path.startsWith("/admin") || path === "/payment-return" ||
+if (isAdminApp || path.startsWith("/admin") || path === "/payment-return" || path === "/feedback" ||
     /[?&](cashfree_order_id=|track=1|payment=1)/.test(location.search)) {
     document.querySelector('meta[name="robots"]')?.setAttribute("content", "noindex,nofollow");
 }
@@ -38,12 +40,16 @@ const pages = {
 
 let Root = App;
 if (isAdminApp || path.startsWith("/admin")) Root = AdminDashboard;
+else if (path === "/feedback") Root = FeedbackForm;
 else if (path === "/payment-return") Root = CashfreeReturn;
 else if (pages[path]) Root = pages[path];
 else if (path !== "/") Root = NotFoundPage;
 
 const prerenderedPaths = new Set(["/", ...Object.keys(pages)]);
-const appTree = <StrictMode><Root /></StrictMode>;
+const appTree = <StrictMode>
+    {localPreview && <div className="bg-amber-100 px-4 py-2 text-center text-xs font-bold text-amber-950">Local preview · Use fictional details only · Payments and email are simulated</div>}
+    <Root />
+</StrictMode>;
 
 if (import.meta.env.PROD && prerenderedPaths.has(path) && !path.startsWith("/admin") && !isAdminApp) {
     hydrateRoot(document.getElementById("root"), appTree);

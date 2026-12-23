@@ -1,13 +1,14 @@
+import RecordsPanel from "./components/RecordsPanel.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
     Activity, ArrowDownUp, BadgeCheck, CalendarDays, CheckCircle2, ChevronDown,
     Clock3, FileSearch, Fingerprint, LayoutDashboard, LogOut, Mail, MapPin,
     Phone, RefreshCw, Search, ShieldCheck, SlidersHorizontal, UserRound,
     Users, X, AlertCircle, Eye, LoaderCircle, ClipboardList, Ban, MessageSquareText,
-    Check, AlertTriangle
+    Check, AlertTriangle, FileSpreadsheet
 } from "lucide-react";
 
-import { API } from "./api.js";
+import { API, showRecords } from "./api.js";
 const statuses = ["pending", "processing", "completed", "rejected", "cancelled"];
 
 const statusStyles = {
@@ -64,7 +65,7 @@ function MetricCard({ label, value, hint, icon: Icon, tone }) {
     );
 }
 
-const canProcess = request => ["paid", "verified"].includes(request.payment_status);
+const canProcess = request => !request.pan_delivery_sent_at && ["paid", "verified"].includes(request.payment_status);
 
 export default function AdminDashboard() {
     // Remount on logout or expiry to discard all customer data and pending form state.
@@ -92,6 +93,7 @@ function Workspace({ reset }) {
     const [revealedAadhaar, setRevealedAadhaar] = useState("");
     const [revealBusy, setRevealBusy] = useState(false);
     const [updatingId, setUpdatingId] = useState(null);
+    const [recordsVersion, setRecordsVersion] = useState(0);
     const [activeTab, setActiveTab] = useState("requests");
     const [statusEditor, setStatusEditor] = useState(null);
     const [statusRemark, setStatusRemark] = useState("");
@@ -107,6 +109,7 @@ function Workspace({ reset }) {
             redirect: "error",
             headers: { "Content-Type": "application/json", "X-PK-Admin": "1" },
         });
+        if (response.ok && response.headers.get("Content-Type")?.includes("spreadsheetml.sheet")) return response.blob();
         const data = await response.json().catch(() => ({}));
         if (response.status === 401 && path !== "/api/auth/login" && path !== "/api/admin/profile") reset();
         if (!response.ok || !data.success) {
@@ -196,7 +199,7 @@ function Workspace({ reset }) {
     useEffect(() => {
         if (!admin) return;
         if (activeTab === "payments") loadPayments();
-        else load();
+        else if (activeTab !== "records") load();
     }, [admin, status, submittedSearch, activeTab, load, loadPayments]);
 
     const login = async (event) => {
@@ -268,6 +271,7 @@ function Workspace({ reset }) {
             setError("Add both an internal remark and a customer-facing reason (at least 5 characters each).");
             return;
         }
+        setRevealedAadhaar("");
         setUpdatingId(request.id);
         setError("");
         setNotice("");
@@ -286,6 +290,11 @@ function Workspace({ reset }) {
             await load({ status: activeTab === "remarks" ? "" : status });
             if (selected?.id === request.id) await openRequest(request.id);
         } catch (err) {
+            if (nextStatus === "completed" && [502, 503].includes(err.status)) {
+                closeStatusEditor();
+                setSelected(null);
+                await load({ status: activeTab === "remarks" ? "" : status });
+            }
             setError(err.message);
         } finally {
             setUpdatingId(null);
@@ -390,6 +399,7 @@ function Workspace({ reset }) {
                         <button onClick={() => setActiveTab("requests")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition ${activeTab === "requests" ? "bg-white/10 text-white" : "text-blue-100/65 hover:bg-white/5 hover:text-white"}`}><LayoutDashboard size={17} className="text-teal-300" /> Requests overview</button>
                         <button onClick={() => { setActiveTab("remarks"); setStatus(""); setSubmittedSearch(""); setSearch(""); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition ${activeTab === "remarks" ? "bg-white/10 text-white" : "text-blue-100/65 hover:bg-white/5 hover:text-white"}`}><MessageSquareText size={17} className="text-rose-300" /> Remarks & decisions</button>
                         <button onClick={() => setActiveTab("payments")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition ${activeTab === "payments" ? "bg-white/10 text-white" : "text-blue-100/65 hover:bg-white/5 hover:text-white"}`}><ShieldCheck size={17} className="text-amber-300" /> Payment verification</button>
+                        {showRecords && <button onClick={() => setActiveTab("records")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition ${activeTab === "records" ? "bg-white/10 text-white" : "text-blue-100/65 hover:bg-white/5 hover:text-white"}`}><FileSpreadsheet size={17} className="text-teal-300" /> Excel & feedback</button>}
                     </div>
                 </div>
                 <div className="mt-auto border-t border-white/10 p-5">
@@ -411,7 +421,7 @@ function Workspace({ reset }) {
                         <div className="flex items-center gap-2 sm:gap-4">
                             <span className="hidden text-right sm:block"><span className="block text-xs font-semibold text-slate-700">{admin.name}</span><span className="text-[11px] text-slate-400">Administrator</span></span>
                             <button onClick={logout} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 lg:hidden"><LogOut size={15} /> Logout</button>
-                            <button onClick={() => load()} disabled={busy} className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60"><RefreshCw size={15} className={busy ? "animate-spin" : ""} /> <span className="hidden sm:inline">Refresh</span></button>
+                            <button onClick={() => activeTab === "records" ? setRecordsVersion(v => v + 1) : activeTab === "payments" ? loadPayments() : load()} disabled={busy} className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60"><RefreshCw size={15} className={busy ? "animate-spin" : ""} /> <span className="hidden sm:inline">Refresh</span></button>
                         </div>
                     </div>
                 </header>
@@ -419,11 +429,12 @@ function Workspace({ reset }) {
                     <button onClick={() => setActiveTab("requests")} className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${activeTab === "requests" ? "bg-[#edf2fa] text-[#17365d]" : "text-slate-500 hover:bg-slate-50"}`}><LayoutDashboard size={14} /> Requests</button>
                     <button onClick={() => { setActiveTab("remarks"); setStatus(""); setSubmittedSearch(""); setSearch(""); }} className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${activeTab === "remarks" ? "bg-rose-50 text-rose-700" : "text-slate-500 hover:bg-slate-50"}`}><MessageSquareText size={14} /> Remarks</button>
                     <button onClick={() => setActiveTab("payments")} className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${activeTab === "payments" ? "bg-amber-50 text-amber-700" : "text-slate-500 hover:bg-slate-50"}`}><ShieldCheck size={14} /> Payments</button>
+                    {showRecords && <button onClick={() => setActiveTab("records")} className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${activeTab === "records" ? "bg-teal-50 text-teal-700" : "text-slate-500 hover:bg-slate-50"}`}><FileSpreadsheet size={14} /> Records</button>}
                 </div>
 
                 <main className="mx-auto max-w-[1500px] px-4 py-7 sm:px-7 lg:px-9 lg:py-9">
                     <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-                        <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-[#159b83]">{activeTab === "remarks" ? "Operations · Remarks" : activeTab === "payments" ? "Finance · Verification" : "Overview"}</p><h1 className="mt-1 text-2xl font-bold tracking-tight text-[#172b45] sm:text-[30px]">{activeTab === "remarks" ? "Remarks & decisions" : activeTab === "payments" ? "Payment verification" : `Good to see you, ${admin.name?.split(" ")[0] || "Admin"}`}</h1><p className="mt-1.5 text-sm text-slate-500">{activeTab === "remarks" ? "Review the internal reasons recorded for rejected and cancelled applications." : activeTab === "payments" ? "Match each submitted UPI reference against actual bank credits before approving a request." : "Here’s what’s happening with your customer requests."}</p></div>
+                        <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-[#159b83]">{activeTab === "records" ? "Customer records" : activeTab === "remarks" ? "Operations · Remarks" : activeTab === "payments" ? "Finance · Verification" : "Overview"}</p><h1 className="mt-1 text-2xl font-bold tracking-tight text-[#172b45] sm:text-[30px]">{activeTab === "records" ? "Excel & feedback" : activeTab === "remarks" ? "Remarks & decisions" : activeTab === "payments" ? "Payment verification" : `Good to see you, ${admin.name?.split(" ")[0] || "Admin"}`}</h1><p className="mt-1.5 text-sm text-slate-500">{activeTab === "records" ? "Download updated workbooks and manage customer feedback." : activeTab === "remarks" ? "Review the internal reasons recorded for rejected and cancelled applications." : activeTab === "payments" ? "Match each submitted UPI reference against actual bank credits before approving a request." : "Here’s what’s happening with your customer requests."}</p></div>
                         <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500"><CalendarDays size={15} /> {new Date().toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}</div>
                     </div>
 
@@ -437,7 +448,8 @@ function Workspace({ reset }) {
                         <MetricCard label="Completed" value={counts.completed} hint="Successfully completed" icon={BadgeCheck} tone="green" />
                     </div>}
 
-                    {activeTab !== "payments" && <section className="mt-7 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_12px_rgba(15,35,65,0.035)]">
+                    {activeTab === "records" && <RecordsPanel key={recordsVersion} call={call} />}
+                    {activeTab !== "records" && activeTab !== "payments" && <section className="mt-7 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_12px_rgba(15,35,65,0.035)]">
                         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-6">
                             <div><h2 className="text-base font-bold text-[#172b45]">{activeTab === "remarks" ? "Rejected & cancelled applications" : "Customer requests"}</h2><p className="mt-1 text-xs text-slate-500">{activeTab === "remarks" ? "Internal decision reasons · not visible to customers" : `${requests.length} result${requests.length === 1 ? "" : "s"} in this view`}</p></div>
                             <div className="flex items-center gap-2 text-xs text-slate-400"><SlidersHorizontal size={15} /> {activeTab === "remarks" ? "Decision records" : "Filters & search"}</div>
@@ -516,7 +528,7 @@ function Workspace({ reset }) {
                                     <span className="rounded-full bg-slate-100 px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">Step 1</span>
                                 </div>
                                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                                    {statuses.map((item) => {
+                                    {(statusEditor.request.status === "completed" ? ["completed"] : statuses).map((item) => {
                                         const active = statusEditor.nextStatus === item;
                                         const tone = item === "completed" ? "emerald" : item === "rejected" ? "rose" : item === "cancelled" ? "slate" : item === "processing" ? "sky" : "amber";
                                         const toneClasses = {
@@ -536,6 +548,7 @@ function Workspace({ reset }) {
                                 </div>
                             </section>
 
+                            {statusEditor.request.status === "completed" && <p className="text-sm font-semibold text-amber-800">Delivery is pending. Use the same PAN to retry.</p>}
                             {statusEditor.nextStatus === "completed" && (
                                 <section className="overflow-hidden rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white">
                                     <div className="flex items-start gap-3 border-b border-emerald-100 px-4 py-4 sm:px-5">
@@ -589,7 +602,7 @@ function Workspace({ reset }) {
                             <p className="hidden items-center gap-2 self-center text-[11px] text-slate-400 sm:flex"><ShieldCheck size={14} /> Changes are recorded in the admin activity log.</p>
                             <div className="flex justify-end gap-2">
                                 <button onClick={closeStatusEditor} disabled={!!updatingId} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50">Cancel</button>
-                                <button onClick={updateStatus} disabled={!!updatingId || statusEditor.nextStatus === statusEditor.request.status || (statusEditor.nextStatus === "completed" && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber.trim())) || (["rejected", "cancelled"].includes(statusEditor.nextStatus) && (statusRemark.trim().length < 5 || customerMessage.trim().length < 5))} className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${statusEditor.nextStatus === "completed" ? "bg-emerald-700 hover:bg-emerald-800" : ["rejected", "cancelled"].includes(statusEditor.nextStatus) ? "bg-rose-700 hover:bg-rose-800" : "bg-[#17365d] hover:bg-[#102744]"}`}>{updatingId ? <LoaderCircle size={15} className="animate-spin" /> : statusEditor.nextStatus === "completed" ? <Mail size={15} /> : <Check size={15} />} {updatingId ? "Processing..." : statusEditor.nextStatus === "completed" ? "Complete & Send PAN" : "Save status"}</button>
+                                <button onClick={updateStatus} disabled={!!updatingId || (statusEditor.nextStatus === statusEditor.request.status && statusEditor.nextStatus !== "completed") || (statusEditor.nextStatus === "completed" && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber.trim())) || (["rejected", "cancelled"].includes(statusEditor.nextStatus) && (statusRemark.trim().length < 5 || customerMessage.trim().length < 5))} className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${statusEditor.nextStatus === "completed" ? "bg-emerald-700 hover:bg-emerald-800" : ["rejected", "cancelled"].includes(statusEditor.nextStatus) ? "bg-rose-700 hover:bg-rose-800" : "bg-[#17365d] hover:bg-[#102744]"}`}>{updatingId ? <LoaderCircle size={15} className="animate-spin" /> : statusEditor.nextStatus === "completed" ? <Mail size={15} /> : <Check size={15} />} {updatingId ? "Processing..." : statusEditor.nextStatus === "completed" ? "Complete & Send PAN" : "Save status"}</button>
                             </div>
                         </div>
                     </section>
@@ -645,7 +658,7 @@ function Workspace({ reset }) {
                                 </div>
                             </div>
                             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
-                                <div className="flex items-start gap-3"><ShieldCheck size={19} className="mt-0.5 shrink-0 text-amber-700" /><div className="min-w-0 flex-1"><p className="text-sm font-bold text-amber-900">Sensitive identity information</p><p className="mt-1 text-xs leading-5 text-amber-800">Aadhaar is masked by default. Reveal only when strictly necessary for an authorised task. A verified payment is required. Each reveal is logged and hidden after 30 seconds.</p>
+                                <div className="flex items-start gap-3"><ShieldCheck size={19} className="mt-0.5 shrink-0 text-amber-700" /><div className="min-w-0 flex-1"><p className="text-sm font-bold text-amber-900">{selected.status === "completed" ? "Aadhaar hidden after completion" : "Sensitive identity information"}</p><p className="mt-1 text-xs leading-5 text-amber-800">{selected.status === "completed" ? "Completed Aadhaar details are only available in the protected Excel archive after verification." : "Aadhaar is masked by default. A verified payment is required. Each reveal is logged and hidden after 30 seconds."}</p>
                                     <div className="mt-3 flex flex-wrap items-center gap-3"><span className="font-mono text-sm font-semibold text-amber-950">{selected.aadhaar_last4 ? `XXXX XXXX ${selected.aadhaar_last4}` : "Not available"}</span><button onClick={revealAadhaar} disabled={revealBusy || !selected.aadhaar_last4 || !canProcess(selected)} className="inline-flex items-center gap-2 rounded-lg bg-[#17365d] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#102744] disabled:opacity-50">{revealBusy ? <LoaderCircle size={14} className="animate-spin" /> : <Eye size={14} />}{revealBusy ? "Loading..." : "Reveal Aadhaar"}</button>{revealedAadhaar?.id === selected.id && <span className="rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono text-sm font-bold tracking-wider text-amber-950">{revealedAadhaar.value}</span>}</div>
                                 </div></div>
                             </div>

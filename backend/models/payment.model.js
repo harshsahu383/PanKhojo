@@ -1,4 +1,5 @@
 import { requestNumber as newRequestNumber } from "../utils/reference.js";
+import { refreshLeads } from "../services/records.service.js";
 import pool from "../config/db.js";
 
 export const insertManualPayment = async ({ paymentReference, amount, currency = "INR", customerPayload }) => {
@@ -17,6 +18,7 @@ export const insertManualPayment = async ({ paymentReference, amount, currency =
       [paymentReference, customerPayload.fullName, customerPayload.email, customerPayload.phone]
     );
     await connection.commit();
+    refreshLeads();
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -305,6 +307,7 @@ export const insertCashfreeOrder = async ({ paymentReference, amount, customerPa
     await connection.execute(`INSERT INTO customer_leads (payment_reference, full_name, email, phone) VALUES (?, ?, ?, ?)`,
       [paymentReference, customerPayload.fullName, customerPayload.email, customerPayload.phone]);
     await connection.commit();
+    refreshLeads();
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }
 };

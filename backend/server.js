@@ -1,3 +1,7 @@
+import { ensureRecordsSchema } from "./config/records-schema.js";
+import { archiveEnabled, disableRecords, recordsReady } from "./config/records.js";
+import { syncWorkbook, refreshLeads } from "./services/records.service.js";
+import { runReminders } from "./services/followup.service.js";
 import app from "./app.js";
 import pool from "./config/db.js";
 import { ensureSessionSchema } from "./config/session-schema.js";
@@ -23,6 +27,24 @@ function runSweep() {
   sweep().catch(() => console.error("Payment or session expiry failed. Check database migrations."));
 }
 
+if (recordsReady) {
+  try { await ensureRecordsSchema(pool); }
+  catch (error) {
+    disableRecords();
+    console.error("Records unavailable. Apply migrations/004_customer_records.sql.", error.code);
+  }
+}
+if (recordsReady) {
+  if (archiveEnabled) {
+    refreshLeads();
+    syncWorkbook("completed").catch(() => console.error("Completed workbook unavailable. Check private storage."));
+  } else if (process.env.WORKBOOK_ARCHIVE_ENABLED === "true") {
+    console.error("Archive disabled. Verify the persistent mount and private configuration.");
+  }
+  const checkReminders = () => runReminders().catch(() => console.error("Reminder check failed."));
+  checkReminders();
+  setInterval(checkReminders, 60000).unref();
+}
 setInterval(runSweep, 15000).unref();
 runSweep();
 app.listen(port, host, () => console.log("PANKhojo API listening on port", port));

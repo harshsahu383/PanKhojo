@@ -1,6 +1,8 @@
 import { requestNumber as newRequestNumber } from "../utils/reference.js";
 
+import { decryptAadhaar } from "../utils/aadhaar.crypto.js";
 import pool from "../config/db.js";
+import { recordsReady } from "../config/records.js";
 
 export const createRequest = async (data) => {
     const connection = await pool.getConnection();
@@ -92,7 +94,7 @@ export const getRequests = async ({
     const [rows] = await pool.execute(
         `SELECT
             id, request_number, full_name, email, phone,
-            status, created_at, updated_at,
+            status, created_at, updated_at, pan_delivery_sent_at,
             (SELECT po.status FROM payment_orders po WHERE po.request_id = service_requests.id LIMIT 1) AS payment_status,
             (SELECT l.description
              FROM request_logs l
@@ -126,7 +128,7 @@ export const getRequests = async ({
 export const getRequestById = async (id) => {
     const [rows] = await pool.execute(
         `SELECT id, request_number, full_name, email, phone, date_of_birth,
-            father_name, city, state, aadhaar_last4,
+            father_name, city, state, IF(status = 'completed',NULL,aadhaar_last4) AS aadhaar_last4, pan_delivery_sent_at,
             privacy_consent, terms_consent, privacy_policy_version,
             terms_version, consented_at,
             status, created_at, updated_at,
@@ -146,7 +148,7 @@ export const getRequestById = async (id) => {
 
 export const getEncryptedAadhaarById = async (id) => {
     const [rows] = await pool.execute(
-        `SELECT aadhaar_encrypted FROM service_requests sr WHERE id = ?
+        `SELECT aadhaar_encrypted FROM service_requests sr WHERE id = ? AND sr.status <> 'completed'
          AND EXISTS (SELECT 1 FROM payment_orders po WHERE po.request_id = sr.id AND po.status IN ('verified','paid')) LIMIT 1`,
         [id]
     );
@@ -168,7 +170,7 @@ export const updateRequestStatus = async ({
         const [result] = await connection.execute(
             `UPDATE service_requests
        SET status = ?, customer_message = ?
-       WHERE id = ? AND pan_delivery_sent_at IS NULL
+       WHERE id = ? AND pan_delivery_sent_at IS NULL AND status <> 'completed'
          AND EXISTS (SELECT 1 FROM payment_orders po WHERE po.request_id = service_requests.id AND po.status IN ('verified','paid'))`,
             [status, ["rejected", "cancelled"].includes(status) ? (customerMessage || null) : null, requestId]
         );
@@ -231,7 +233,7 @@ export const recordAadhaarAccess = async ({ requestId, adminId }) => {
 // Customer identity fields and internal admin notes are never exposed.
 export const getPublicRequestTracking = async ({ requestNumber, email }) => {
     const [requests] = await pool.execute(
-        `SELECT id, request_number, status, created_at, updated_at, customer_message,
+        `SELECT id, request_number, status, created_at, updated_at, customer_message, pan_delivery_sent_at,
                   (SELECT po.status FROM payment_orders po WHERE po.request_id = service_requests.id LIMIT 1) AS payment_status
            FROM service_requests
           WHERE request_number = ? AND LOWER(email) = LOWER(?)
@@ -249,14 +251,16 @@ export const getPublicRequestTracking = async ({ requestNumber, email }) => {
         [request.id]
     );
 
+    // Keep public tracking in progress until the archive and both delivery messages succeed.
+    const awaitingDelivery = recordsReady && request.status === "completed" && !request.pan_delivery_sent_at;
     return {
         requestNumber: request.request_number,
-        status: request.status,
+        status: awaitingDelivery ? "processing" : request.status,
         paymentStatus: request.payment_status || null,
         createdAt: request.created_at,
         updatedAt: request.updated_at,
         customerMessage: ["rejected", "cancelled"].includes(request.status) ? request.customer_message : null,
-        history
+        history: awaitingDelivery ? history.filter(entry => entry.status !== "completed") : history
     };
 };
 
@@ -265,12 +269,16 @@ export const completeRequestWithPan = async ({ requestId, adminId, panEncrypted 
     try {
         await connection.beginTransaction();
         const [rows] = await connection.execute(
-            `SELECT id, status, pan_delivery_sent_at FROM service_requests sr WHERE id = ?
+            `SELECT id, status, pan_encrypted, pan_delivery_sent_at FROM service_requests sr WHERE id = ?
              AND EXISTS (SELECT 1 FROM payment_orders po WHERE po.request_id = sr.id AND po.status IN ('verified','paid')) FOR UPDATE`, [requestId]
         );
         if (!rows[0]) { await connection.rollback(); return { found: false }; }
         if (rows[0].pan_delivery_sent_at) {
             await connection.rollback(); return { found: true, alreadyDelivered: true };
+        }
+        if (rows[0].status === "completed") {
+            await connection.rollback();
+            return { found: true, differentPan: decryptAadhaar(rows[0].pan_encrypted) !== decryptAadhaar(panEncrypted) };
         }
         await connection.execute(
             `UPDATE service_requests SET status = 'completed', pan_encrypted = ?, pan_delivery_sent_at = NULL WHERE id = ?`,

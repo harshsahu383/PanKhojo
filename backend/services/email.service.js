@@ -1,3 +1,7 @@
+import { preview } from "../config/records.js";
+
+// Local preview lives in this process only. Never write attachments or PDF passwords to logs.
+export const mailPreview = [];
 const RESEND_API_URL = "https://api.resend.com/emails";
 
 const escapeHtml = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
@@ -21,7 +25,13 @@ ${statusLabel ? `<div style="font-size:13px;margin-top:10px;color:#35516e">Curre
 </td></tr><tr><td style="padding:16px 30px;background:#f8fafc;color:#8190a4;font-size:11px">This is an automated service message from PANKhojo.</td></tr>
 </table></td></tr></table></body></html>`;
 
-export const sendTransactionalEmail = async ({ to, subject, html, text, attachments }) => {
+export const sendTransactionalEmail = async ({ to, subject, html, text, attachments, idempotencyKey }) => {
+    if (preview) {
+        const url = text.match(/https?:\/\/localhost:\d+\/feedback#[\w-]+/)?.[0];
+        mailPreview.unshift({ to, subject, url, at: new Date(), text: /password/i.test(subject) ? "Password email simulated." : text });
+        mailPreview.length = Math.min(mailPreview.length, 40);
+        return { sent: true, preview: true };
+    }
     const apiKey = process.env.RESEND_API_KEY;
     const from = process.env.EMAIL_FROM;
     if (!apiKey || !from) {
@@ -34,6 +44,7 @@ export const sendTransactionalEmail = async ({ to, subject, html, text, attachme
         redirect: "error",
         headers: {
             Authorization: `Bearer ${apiKey}`,
+            ...(idempotencyKey && { "Idempotency-Key": idempotencyKey }),
             "Content-Type": "application/json"
         },
         body: JSON.stringify({ from, to: [to], subject, html, text, ...(attachments?.length ? { attachments } : {}) }),
@@ -162,13 +173,13 @@ export const sendPaymentReceiptEmail = async ({
 };
 
 
-export const sendPanResultEmail = async ({ email, fullName, requestNumber, pdfBuffer }) => {
+export const sendPanResultEmail = async ({ email, fullName, requestNumber, pdfBuffer, feedbackUrl }) => {
     const safeName = escapeHtml(fullName || "Customer");
     const safeRequest = escapeHtml(requestNumber);
     const baseUrl = (process.env.FRONTEND_URL || "https://pankhojo.in").replace(/\/$/, "");
     const trackingUrl = `${baseUrl}/?track=1`;
-    const html = `<!doctype html><html><body style="font-family:Arial,sans-serif;background:#f4f7fb;color:#17243b;padding:24px"><div style="max-width:560px;margin:auto;background:#fff;padding:28px;border-radius:14px"><h2 style="color:#17365d">Congratulations from PANKhojo!</h2><p>Hello ${safeName},</p><p>We have completed your PAN-finding request. Your password-protected PAN result PDF is attached to this email.</p><p><strong>Request reference:</strong> ${safeRequest}</p><p>Please use the separate password message sent by PANKhojo to open the PDF. Keep the document confidential.</p><p><a href="${escapeHtml(trackingUrl)}">Track your request</a></p><p>Regards,<br><strong>PANKhojo Support</strong></p></div></body></html>`;
-    const text = `Congratulations ${fullName || "Customer"},\n\nYour PAN-finding request ${requestNumber} is completed. Your password-protected PDF is attached. The PDF password will be sent in a separate email. Keep the document confidential.\nTrack your request: ${trackingUrl}\n\nPANKhojo Support`;
+    const html = `<!doctype html><html><body style="font-family:Arial,sans-serif;background:#f4f7fb;color:#17243b;padding:24px"><div style="max-width:560px;margin:auto;background:#fff;padding:28px;border-radius:14px"><h2 style="color:#17365d">Congratulations from PANKhojo!</h2><p>Hello ${safeName},</p><p>We have completed your PAN-finding request. Your password-protected PAN result PDF is attached to this email.</p><p><strong>Request reference:</strong> ${safeRequest}</p><p>Please use the separate password message sent by PANKhojo to open the PDF. Keep the document confidential.</p>${feedbackUrl ? `<div style="margin:26px 0;padding:20px;background:#eef9f6;border-radius:12px"><strong>How was your experience?</strong><p>Your feedback is optional. Please leave out PAN, Aadhaar and contact details.</p><a style="display:inline-block;padding:12px 18px;border-radius:8px;background:#087565;color:#fff;font-weight:bold;text-decoration:none" href="${escapeHtml(feedbackUrl)}">Share feedback</a><p style="font-size:12px">Your personal link works once and expires in 30 days.</p></div>` : ""}<p><a href="${escapeHtml(trackingUrl)}">Track your request</a></p><p>Regards,<br><strong>PANKhojo Support</strong></p></div></body></html>`;
+    const text = `Congratulations ${fullName || "Customer"},\n\nYour PAN-finding request ${requestNumber} is completed. Your password-protected PDF is attached. The PDF password will be sent in a separate email. Keep the document confidential.\n${feedbackUrl ? "Share feedback (optional, expires in 30 days) " + feedbackUrl + "\n" : ""}Track your request: ${trackingUrl}\n\nPANKhojo Support`;
     const attachment = { filename: `PANKhojo-${requestNumber}-PAN-Result.pdf`, content: pdfBuffer.toString("base64") };
     const result = await sendTransactionalEmail({ to: email, subject: `Your PAN finding is complete — ${requestNumber}`, html, text, attachments: [attachment] });
     return result;

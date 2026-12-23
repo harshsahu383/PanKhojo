@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "preview:local": "vite --mode local-preview --host localhost --port 5180 --strictPort",
     "build": "vite build && node scripts/prerender.mjs",
     "build:admin": "vite build --mode admin --outDir build/admin && node scripts/prerender.mjs --admin",
     "lint": "oxlint",

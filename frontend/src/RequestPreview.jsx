@@ -8,7 +8,7 @@ import {
   ShieldCheck, UserRound, X, CalendarDays, MapPin, ChevronDown
 } from "lucide-react";
 
-import { API } from "./api.js";
+import { API, localPreview, showRecords } from "./api.js";
 
 // QR image paths are served by the backend. Absolute HTTPS URLs and image data URLs
 // are also supported. Relative values such as /public/upi-qr.png resolve against API.
@@ -331,6 +331,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
   const [form, setForm] = useState(() => ({ ...initial, ...(initialValues || {}) }));
   const [showAadhaar, setShowAadhaar] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
+  const [reminder, setReminder] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [legalDocument, setLegalDocument] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -386,7 +387,20 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
     }
 
     // Fetch the script during review, but only execute it when the customer pays.
-    preload(cashfreeScript, { as: "script" });
+    if (reminder) {
+      setBusy(true);
+      try {
+        const response = await fetch(API + "/api/records/reminder", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fullName: form.fullName, phone: form.phone, email: form.email, reminder: true })
+        });
+        if (!response.ok) throw new Error();
+      } catch {
+        setError("We could not save the reminder. Try again or uncheck it to continue.");
+        return;
+      } finally { setBusy(false); }
+    }
+    if (!localPreview) preload(cashfreeScript, { as: "script" });
     checkoutOrder.current = null;
     setMaskedPanPreview(createMaskedPanPreview());
     setStep("review");
@@ -412,6 +426,16 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
     checkoutBusy.current = true;
     setError(""); setBusy(true);
     try {
+      if (localPreview) {
+        const order = await getCheckoutOrder();
+        const result = await fetch(API + "/api/records/preview/pay", {
+          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reference: order.paymentReference })
+        });
+        if (!result.ok) throw new Error("Local payment simulation failed.");
+        window.location.assign("/payment-return?order_id=" + encodeURIComponent(order.paymentReference));
+        return;
+      }
       const [Cashfree, data] = await Promise.all([loadCashfreeSdk(), getCheckoutOrder()]);
       if (!Cashfree) throw new Error("Unable to load secure payment checkout. Please try again.");
       const cashfree = Cashfree({ mode: data.environment === "production" ? "production" : "sandbox" });
@@ -797,6 +821,9 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                       <div>
                         <h4 className="text-sm font-bold text-[#1D4A43]">{t.privacyNoticeTitle}</h4>
                         <p className="mt-1 text-xs leading-6 text-[#52716A]">{t.privacyNoticeText}</p>
+                        {showRecords && <p className="mt-2 text-xs leading-6 text-[#52716A]">{language === "hi"
+                          ? "अधिकृत कर्मचारी नाम, संपर्क विवरण, PAN और Aadhaar पासवर्ड से सुरक्षित Excel फ़ाइल में रख सकते हैं। स्थायी फ़ाइल का सत्यापन होने तक Aadhaar एन्क्रिप्टेड रहता है।"
+                          : "Authorized staff can export your contact details and completed request, including PAN and Aadhaar, to password-protected Excel files. Aadhaar remains encrypted in our database until a permanent archive has been verified."}</p>}
                       </div>
                     </div>
                   </div>
@@ -831,6 +858,10 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                         </button>
                       </span>
                     </label>
+                    {showRecords && <label className="flex cursor-pointer items-start gap-3 text-xs leading-6 text-[#586A7E]">
+                      <input type="checkbox" checked={reminder} onChange={e => setReminder(e.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-teal-700" />
+                      <span>{language === "hi" ? "वैकल्पिक · समीक्षा पर जाने पर मेरा नाम, मोबाइल और ईमेल सेव करें। यदि भुगतान अधूरा रहे, तो 24 घंटे बाद एक बार ईमेल से याद दिलाएँ।" : "Optional · Save my name, mobile and email when I continue to review. Email me once after 24 hours if I haven’t paid."}</span>
+                    </label>}
                     <p className="pl-7 text-xs leading-5 text-slate-500">Cancellation & refund: <a href="/refund-policy" target="_blank" rel="noreferrer" className="font-bold text-[#087F78] underline">Read the full policy</a></p>
                   </div>
 
@@ -882,7 +913,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                     </div>
                     <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
                       <button type="button" disabled={busy} onClick={() => { checkoutOrder.current = null; setStep("form"); setError(""); }} className="h-12 rounded-xl border border-[#D6E0E9] px-5 text-sm font-bold text-[#43566D]">{t.editDetails}</button>
-                      <button type="button" onClick={startPayment} disabled={busy} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:opacity-60">{busy ? t.paymentProcessing : t.payNow}<ArrowRight size={17} /></button>
+                      <button type="button" onClick={startPayment} disabled={busy} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:opacity-60">{busy ? t.paymentProcessing : localPreview ? "Simulate successful payment" : t.payNow}<ArrowRight size={17} /></button>
                     </div>
                   </div>
                 )}

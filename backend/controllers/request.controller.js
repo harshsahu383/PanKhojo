@@ -1,3 +1,6 @@
+import { archiveEnabled, recordsReady } from "../config/records.js";
+import { syncWorkbook, withLock } from "../services/records.service.js";
+import { feedbackInvite } from "../services/followup.service.js";
 
 import { note } from "../utils/validation.js";
 import { z } from "zod";
@@ -242,19 +245,33 @@ export const changeRequestStatus = async (req, res) => {
 
         const { status, description, customerMessage, panNumber } = validation.data;
         if (status === "completed") {
-            const normalizedPan = panNumber.toUpperCase();
-            const updated = await completeRequestWithPan({ requestId: id, adminId: req.admin.id, panEncrypted: encryptAadhaar(normalizedPan) });
-            if (!updated.found) return res.status(404).json({ success: false, message: "Request unavailable. Check payment and delivery status." });
-            if (updated.alreadyDelivered) return res.status(409).json({ success: false, message: "PAN result has already been delivered for this request." });
-            const request = await getRequestById(id);
-            const password = randomBytes(18).toString("base64url");
-            const pdfBuffer = await createProtectedPanPdf({ fullName: request.full_name, requestNumber: request.request_number, panNumber: normalizedPan, password });
-            const delivery = await sendPanResultEmail({ email: request.email, fullName: request.full_name, requestNumber: request.request_number, pdfBuffer });
-            if (!delivery.sent) return res.status(502).json({ success: false, message: "Request marked completed, but the result email could not be sent. Please check email configuration and retry with support." });
-            const passwordDelivery = await sendPanPdfPasswordEmail({ email: request.email, fullName: request.full_name, requestNumber: request.request_number, password });
-            if (!passwordDelivery.sent) return res.status(502).json({ success: true, emailSent: true, passwordEmailSent: false, message: "PDF was emailed, but the separate password email failed. Contact the customer through a verified alternate channel before sharing the password." });
-            await markPanDeliverySent(id);
-            return res.status(200).json({ success: true, message: "Request completed. Password-protected PAN PDF and separate password email sent.", emailSent: true, passwordEmailSent: true });
+            return await withLock("delivery-" + id, async () => {
+                const normalizedPan = panNumber.toUpperCase();
+                const updated = await completeRequestWithPan({ requestId: id, adminId: req.admin.id, panEncrypted: encryptAadhaar(normalizedPan) });
+                if (!updated.found) return res.status(404).json({ success: false, message: "Request unavailable. Check payment and delivery status." });
+                if (updated.alreadyDelivered) return res.status(409).json({ success: false, message: "PAN result has already been delivered for this request." });
+                if (updated.differentPan) return res.status(409).json({ success: false, message: "Retry delivery with the original PAN." });
+                if (recordsReady && archiveEnabled) {
+                    try { await syncWorkbook("completed"); }
+                    catch {
+                        return res.status(503).json({ success: false, message: "Excel archive unavailable. Delivery paused. Fix storage, then retry with the same PAN." });
+                    }
+                }
+                const request = await getRequestById(id);
+                let feedbackUrl;
+                if (recordsReady) {
+                    try { feedbackUrl = await feedbackInvite(id); }
+                    catch { console.error("Feedback invitation unavailable. Continuing PAN delivery."); }
+                }
+                const password = randomBytes(18).toString("base64url");
+                const pdfBuffer = await createProtectedPanPdf({ fullName: request.full_name, requestNumber: request.request_number, panNumber: normalizedPan, password });
+                const delivery = await sendPanResultEmail({ email: request.email, fullName: request.full_name, requestNumber: request.request_number, pdfBuffer, feedbackUrl });
+                if (!delivery.sent) return res.status(502).json({ success: false, message: "Request marked completed, but the result email could not be sent. Please check email configuration and retry with support." });
+                const passwordDelivery = await sendPanPdfPasswordEmail({ email: request.email, fullName: request.full_name, requestNumber: request.request_number, password });
+                if (!passwordDelivery.sent) return res.status(502).json({ success: true, emailSent: true, passwordEmailSent: false, message: "PDF was emailed, but the separate password email failed. Contact the customer through a verified alternate channel before sharing the password." });
+                await markPanDeliverySent(id);
+                return res.status(200).json({ success: true, message: "Request completed. Password-protected PAN PDF and separate password email sent.", emailSent: true, passwordEmailSent: true });
+            });
         }
         const updated = await updateRequestStatus({ requestId: id, adminId: req.admin.id, status, description, customerMessage });
         if (!updated) return res.status(404).json({ success: false, message: "Request unavailable. Check payment and delivery status." });

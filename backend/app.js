@@ -5,6 +5,8 @@ import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import "dotenv/config";
+import { recordsEnabled, recordsReady } from "./config/records.js";
+import recordsRoutes from "./routes/records.routes.js";
 import healthRoutes from "./routes/health.routes.js";
 import authRoutes from "./routes/auth.routes.js";
 import { authenticateAdmin } from "./middleware/auth.middleware.js";
@@ -106,6 +108,8 @@ app.use("/api", apiLimiter, (req, res, next) => {
 
 app.get("/", (_req, res) => res.json({ success: true, message: "Welcome to PANKhojo API", version: "1.0.0" }));
 app.use("/api/health", healthRoutes);
+if (recordsEnabled) app.use("/api/records", (_req, res, next) =>
+  recordsReady ? next() : res.status(503).json({ success: false, message: "Records are temporarily unavailable." }), recordsRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/requests", requestRoutes);
 app.use("/api/payments", paymentRoutes);

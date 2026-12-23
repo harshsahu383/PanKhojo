@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import CookiePreferences from "./components/CookiePreferences.jsx";
 import { useLanguage } from "./cookies.js";
+import { showRecords } from "./api.js";
+import { HappyCustomers } from "./components/CustomerFeedback.jsx";
 import RequestPreview from "./RequestPreview.jsx";
 import TrackRequest from "./TrackRequest.jsx";
 import TrackPayment from "./TrackPayment.jsx";
@@ -345,6 +347,7 @@ function App() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    if (params.get("start") === "1") setShowRequestPreview(true);
     if (params.get("track") === "1") setShowTracking(true);
     if (params.get("payment") === "1") setShowPaymentTracking(true);
   }, []);
@@ -703,6 +706,8 @@ function App() {
             </div>
           </div>
         </section>
+
+        {showRecords && <HappyCustomers language={language} />}
 
         {/* FAQ */}
 
