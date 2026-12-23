@@ -16,7 +16,7 @@ const legacyPaymentLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false,
     message: { success: false, message: 'Too many payment attempts. Please try again later.' }
 });
-// Cashfree webhooks are handled before JSON parsing in server.js and are not browser-rate-limited here.
+// Cashfree webhooks are handled before JSON parsing in app.js and are not browser-rate-limited here.
 // Cashfree checkout creation and status polling have separate limits.
 router.post('/cashfree/create-order', createOrderLimiter, createCashfreeOrder);
 router.post('/cashfree/status/:reference', paymentStatusLimiter, getCashfreePaymentStatus);

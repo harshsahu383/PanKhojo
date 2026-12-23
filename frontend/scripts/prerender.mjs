@@ -1,4 +1,4 @@
-import { createServer } from "vite";
+import { createServer, loadEnv } from "vite";
 import React from "react";
 import { renderToString } from "react-dom/server";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
@@ -112,6 +112,27 @@ function makeHead(html, route) {
   html = html.replace("</head>", `  ${schemaTag}\n</head>`);
   return html;
 }
+
+// Restrict browser connections to the API origin used by this build.
+const env = loadEnv("production", root);
+const api = env.VITE_API_BASE_URL?.replace(/\/+$/, "");
+const headersFile = path.join(dist, "_headers");
+let headers = await readFile(headersFile, "utf8");
+headers = headers.replaceAll("\r\n", "\n");
+if (api) {
+  const { origin, protocol } = new URL(api);
+  if (protocol !== "https:" || origin !== api || origin.includes("*")) {
+    throw new Error("VITE_API_BASE_URL must be an exact HTTPS origin.");
+  }
+  headers = headers.replace("connect-src 'self'", "connect-src 'self' " + origin)
+    .replace("img-src 'self'", "img-src 'self' " + origin);
+}
+if (env.VITE_APP_MODE === "admin") {
+  headers = headers.replaceAll(" https://sdk.cashfree.com", "").replaceAll(" https://*.cashfree.com", "")
+    .replace("frame-src", "frame-src 'none'")
+    .replace("/*\n", "/*\n  X-Robots-Tag: noindex, nofollow\n  Cache-Control: no-store\n");
+}
+await writeFile(headersFile, headers);
 
 const vite = await createServer({
   configFile: path.join(root, "vite.config.js"),

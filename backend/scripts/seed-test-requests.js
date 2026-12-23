@@ -36,6 +36,9 @@ const testRequests = [
 
 const seed = async () => {
     try {
+        if (process.env.NODE_ENV === "production" || process.env.TEST_REQUESTS_ENABLED !== "true") {
+            throw new Error("Seeding is disabled. Use an isolated test database and enable TEST_REQUESTS_ENABLED.");
+        }
         for (const request of testRequests) {
             const result = await createRequest(request);
 

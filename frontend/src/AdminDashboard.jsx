@@ -7,7 +7,7 @@ import {
     Check, AlertTriangle
 } from "lucide-react";
 
-const API = import.meta.env.VITE_API_BASE_URL || "http://localhost:4000";
+import { API } from "./api.js";
 const statuses = ["pending", "processing", "completed", "rejected", "cancelled"];
 
 const statusStyles = {
@@ -64,8 +64,17 @@ function MetricCard({ label, value, hint, icon: Icon, tone }) {
     );
 }
 
+const canProcess = request => ["paid", "verified"].includes(request.payment_status);
+
 export default function AdminDashboard() {
-    const [token, setToken] = useState(() => sessionStorage.getItem("pk_admin_token") || "");
+    // Remount on logout or expiry to discard all customer data and pending form state.
+    const [generation, setGeneration] = useState(0);
+    const reset = useCallback(() => setGeneration(n => n + 1), []);
+    return <Workspace key={generation} reset={reset} />;
+}
+
+function Workspace({ reset }) {
+    const [checking, setChecking] = useState(true);
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [admin, setAdmin] = useState(null);
@@ -89,19 +98,53 @@ export default function AdminDashboard() {
     const [customerMessage, setCustomerMessage] = useState("");
     const [panNumber, setPanNumber] = useState("");
 
-    const call = async (path, options = {}) => {
-        const response = await fetch(`${API}${path}`, {
+    const call = useCallback(async (path, options = {}) => {
+        const response = await fetch(API + path, {
             ...options,
-            headers: {
-                "Content-Type": "application/json",
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                ...(options.headers || {}),
-            },
+            credentials: "include",
+            cache: "no-store",
+            redirect: "error",
+            headers: { "Content-Type": "application/json", "X-PK-Admin": "1" },
         });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.message || "Request failed");
+        if (response.status === 401 && path !== "/api/auth/login" && path !== "/api/admin/profile") reset();
+        if (!response.ok || !data.success) {
+            const failure = new Error(data.message || "Request failed");
+            failure.status = response.status;
+            throw failure;
+        }
         return data;
-    };
+    }, [reset]);
+
+    useEffect(() => {
+        let active = true;
+        call("/api/admin/profile")
+            .then(data => { if (active) setAdmin({ ...data.admin, expiresIn: data.expiresIn }); })
+            .catch(err => { if (active && err.status !== 401) setError(err.message); })
+            .finally(() => { if (active) setChecking(false); });
+        const restore = event => { if (event.persisted) reset(); };
+        window.addEventListener("pageshow", restore);
+        return () => { active = false; window.removeEventListener("pageshow", restore); };
+    }, [call, reset]);
+
+    useEffect(() => {
+        if (!admin) return;
+        const timer = setTimeout(reset, admin.expiresIn * 1000);
+        const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("pk-signout") : null;
+        if (channel) channel.onmessage = reset;
+        return () => { clearTimeout(timer); channel?.close(); };
+    }, [admin, reset]);
+
+    useEffect(() => {
+        if (!revealedAadhaar) return;
+        const hide = () => setRevealedAadhaar("");
+        const timer = setTimeout(hide, 30000);
+        document.addEventListener("visibilitychange", hide);
+        return () => {
+            clearTimeout(timer);
+            document.removeEventListener("visibilitychange", hide);
+        };
+    }, [revealedAadhaar]);
 
     const load = useCallback(async (overrides = {}) => {
         setBusy(true);
@@ -109,34 +152,23 @@ export default function AdminDashboard() {
         try {
             const activeStatus = overrides.status !== undefined ? overrides.status : (activeTab === "remarks" ? "" : status);
             const activeSearch = overrides.search ?? submittedSearch;
-            const query = new URLSearchParams({ limit: "100" });
-            if (activeStatus) query.set("status", activeStatus);
-            if (activeSearch.trim()) query.set("search", activeSearch.trim());
-            const data = await call(`/api/requests?${query.toString()}`);
+            const data = await call("/api/requests/search", {
+                method: "POST", body: JSON.stringify({ limit: 50, status: activeStatus, search: activeSearch.trim() })
+            });
             setRequests(data.requests || []);
         } catch (err) {
             setError(err.message);
         } finally {
             setBusy(false);
         }
-    }, [token, status, submittedSearch, activeTab]);
-
-    useEffect(() => {
-        if (!token) return;
-        call("/api/admin/profile")
-            .then((data) => setAdmin(data.admin))
-            .catch(() => {
-                sessionStorage.removeItem("pk_admin_token");
-                setToken("");
-            });
-    }, []);
+    }, [call, status, submittedSearch, activeTab]);
 
     const loadPayments = useCallback(async () => {
         setPaymentBusy(true);
         try { const data = await call("/api/payments/admin"); setPayments(data.payments || []); }
         catch (err) { setError(err.message); }
         finally { setPaymentBusy(false); }
-    }, [token]);
+    }, [call]);
 
     const decidePayment = async (payment, decision) => {
         const message = decision === "verify"
@@ -170,16 +202,17 @@ export default function AdminDashboard() {
         event.preventDefault();
         setError("");
         try {
-            const data = await call("/api/auth/login", {
-                method: "POST",
-                body: JSON.stringify({ email, password }),
-            });
-            sessionStorage.setItem("pk_admin_token", data.token);
-            setToken(data.token);
-            setAdmin(data.admin);
-            setPassword("");
+            setBusy(true);
+            await call("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+            const data = await call("/api/admin/profile");
+            setAdmin({ ...data.admin, expiresIn: data.expiresIn });
+            setEmail("");
         } catch (err) {
-            setError(err.message);
+            setError(err.status === 401 && err.message === "Sign in to continue."
+                ? "Session unavailable. Allow site cookies and try again." : err.message);
+        } finally {
+            setPassword("");
+            setBusy(false);
         }
     };
 
@@ -200,8 +233,8 @@ export default function AdminDashboard() {
         setRevealBusy(true);
         setError("");
         try {
-            const data = await call(`/api/requests/${selected.id}/reveal-aadhaar`, { method: "POST" });
-            setRevealedAadhaar(data.aadhaarNumber || "");
+            const data = await call(`/api/requests/${selected.id}/reveal-aadhaar`, { method: "POST", body: "{}" });
+            if (!document.hidden) setRevealedAadhaar({ id: selected.id, value: data.aadhaarNumber });
             const fresh = await call(`/api/requests/${selected.id}`);
             setLogs(fresh.logs || []);
         } catch (err) {
@@ -216,6 +249,13 @@ export default function AdminDashboard() {
         setCustomerMessage("");
         setPanNumber("");
         setStatusEditor({ request, nextStatus });
+    };
+
+    const closeStatusEditor = () => {
+        setStatusEditor(null);
+        setPanNumber("");
+        setStatusRemark("");
+        setCustomerMessage("");
     };
 
     const updateStatus = async () => {
@@ -241,10 +281,7 @@ export default function AdminDashboard() {
                 }),
             });
             setNotice(`Request ${request.request_number} updated to ${prettyStatus(nextStatus)}.`);
-            setStatusEditor(null);
-            setStatusRemark("");
-            setCustomerMessage("");
-            setPanNumber("");
+            closeStatusEditor();
             await load({ status: activeTab === "remarks" ? "" : status });
             if (selected?.id === request.id) await openRequest(request.id);
         } catch (err) {
@@ -254,13 +291,18 @@ export default function AdminDashboard() {
         }
     };
 
-    const logout = () => {
-        sessionStorage.removeItem("pk_admin_token");
-        setToken("");
-        setAdmin(null);
-        setRequests([]);
-        setSelected(null);
-        setRevealedAadhaar("");
+    const logout = async () => {
+        try {
+            await call("/api/auth/logout", { method: "POST", body: "{}" });
+            if (typeof BroadcastChannel === "function") {
+                const channel = new BroadcastChannel("pk-signout");
+                channel.postMessage("logout");
+                channel.close();
+            }
+            reset();
+        } catch {
+            setError("Sign out failed. Please retry before leaving this device.");
+        }
     };
 
     const counts = useMemo(() => ({
@@ -281,6 +323,7 @@ export default function AdminDashboard() {
         setSubmittedSearch(search);
     };
 
+    if (checking) return <main role="status" className="p-8 text-center">Checking session…</main>;
     if (!admin) {
         return (
             <div className="flex min-h-screen items-center justify-center bg-[#f3f6fb] px-4 py-10">
@@ -324,7 +367,7 @@ export default function AdminDashboard() {
                                 </span>
                             </label>
                             {error && <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
-                            <button className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#17365d] text-sm font-bold text-white shadow-lg shadow-[#17365d]/15 transition hover:bg-[#102744] focus:outline-none focus:ring-4 focus:ring-teal-500/20">Sign in to dashboard <ChevronDown size={16} className="-rotate-90" /></button>
+                            <button disabled={busy} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#17365d] text-sm font-bold text-white shadow-lg shadow-[#17365d]/15 transition hover:bg-[#102744] focus:outline-none focus:ring-4 focus:ring-teal-500/20">Sign in to dashboard <ChevronDown size={16} className="-rotate-90" /></button>
                         </form>
                         <p className="mt-8 text-center text-xs text-slate-400">PANKhojo · Secure operations workspace</p>
                     </div>
@@ -425,7 +468,7 @@ export default function AdminDashboard() {
                                             <td className="px-5 py-4">
                                                 <div className="flex flex-col items-start gap-2">
                                                     <StatusBadge status={request.status} />
-                                                    {activeTab === "requests" && <button onClick={() => openStatusEditor(request)} disabled={updatingId === request.id || Boolean(request.payment_status && !["verified", "paid"].includes(request.payment_status))} title={request.payment_status && !["verified", "paid"].includes(request.payment_status) ? "Payment must be verified before processing this request." : "Update request status"} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-40"><SlidersHorizontal size={12} /> {request.payment_status && !["verified", "paid"].includes(request.payment_status) ? "Payment pending" : "Update status"}</button>}
+                                                    {activeTab === "requests" && <button onClick={() => openStatusEditor(request)} disabled={updatingId === request.id || !canProcess(request)} title={!canProcess(request) ? "Payment must be verified before processing this request." : "Update request status"} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-40"><SlidersHorizontal size={12} /> {!canProcess(request) ? "View only" : "Update status"}</button>}
                                                 </div>
                                             </td>
                                             <td className="px-5 py-4 text-right"><button onClick={() => openRequest(request.id)} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold text-[#138b76] transition hover:bg-emerald-50"><Eye size={14} /> View details</button></td>
@@ -443,13 +486,13 @@ export default function AdminDashboard() {
 
                     {activeTab === "payments" && <section className="mt-7 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
                         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-5"><div><h2 className="font-bold text-[#172b45]">Manual UPI submissions</h2><p className="mt-1 text-xs text-slate-500">Never approve from a screenshot or UTR alone. Match the credit in the bank account.</p></div><button onClick={loadPayments} className="rounded-lg border px-3 py-2 text-xs font-semibold">Refresh</button></div>
-                        <div className="overflow-x-auto"><table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-400"><tr><th className="px-5 py-4">Payment reference</th><th className="px-5 py-4">Customer</th><th className="px-5 py-4">Amount</th><th className="px-5 py-4">Customer UTR</th><th className="px-5 py-4">Submitted</th><th className="px-5 py-4">Status</th><th className="px-5 py-4 text-right">Action</th></tr></thead><tbody className="divide-y divide-slate-100">{payments.map(payment => <tr key={payment.id}><td className="px-5 py-4 font-semibold text-[#17365d]">{payment.payment_reference}</td><td className="px-5 py-4"><p className="font-semibold">{payment.customer_name || "—"}</p><p className="text-xs text-slate-400">{payment.customer_email || ""}</p><p className="text-xs text-slate-400">{payment.customer_phone || ""}</p></td><td className="px-5 py-4">₹{(payment.amount / 100).toFixed(2)}</td><td className="px-5 py-4 font-mono text-xs">{payment.customer_utr || "—"}</td><td className="px-5 py-4 text-xs text-slate-500">{formatDate(payment.created_at)}</td><td className="px-5 py-4"><StatusBadge status={payment.status === "created" ? "pending" : payment.status === "submitted" ? "pending" : payment.status === "verified" ? "completed" : payment.status === "rejected" ? "rejected" : payment.status === "expired" ? "expired" : "processing"} /><span className="ml-2 text-xs text-slate-500">{prettyStatus(payment.status)}</span></td><td className="px-5 py-4 text-right">{payment.status === "submitted" ? <div className="flex justify-end gap-2"><button onClick={() => decidePayment(payment, "verify")} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">Verify bank credit</button><button onClick={() => decidePayment(payment, "reject")} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">Reject</button></div> : payment.status === "created" ? <button onClick={() => decidePayment(payment, "reject")} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">Mark not received / close</button> : <span className="text-xs text-slate-400">No action</span>}</td></tr>)}{!payments.length && <tr><td colSpan="7" className="px-5 py-12 text-center text-sm text-slate-400">{paymentBusy ? "Loading payments..." : "No payment submissions yet."}</td></tr>}</tbody></table></div>
+                        <div className="overflow-x-auto"><table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-400"><tr><th className="px-5 py-4">Payment reference</th><th className="px-5 py-4">Customer</th><th className="px-5 py-4">Amount</th><th className="px-5 py-4">Customer UTR</th><th className="px-5 py-4">Submitted</th><th className="px-5 py-4">Status</th><th className="px-5 py-4 text-right">Action</th></tr></thead><tbody className="divide-y divide-slate-100">{payments.map(payment => <tr key={payment.id}><td className="px-5 py-4 font-semibold text-[#17365d]">{payment.payment_reference}</td><td className="px-5 py-4"><p className="font-semibold">{payment.customer_name || "—"}</p><p className="text-xs text-slate-400">{payment.customer_email || ""}</p><p className="text-xs text-slate-400">{payment.customer_phone || ""}</p></td><td className="px-5 py-4">₹{(payment.amount / 100).toFixed(2)}</td><td className="px-5 py-4 font-mono text-xs">{payment.customer_utr || "—"}</td><td className="px-5 py-4 text-xs text-slate-500">{formatDate(payment.created_at)}</td><td className="px-5 py-4"><StatusBadge status={payment.status === "created" ? "pending" : payment.status === "submitted" ? "pending" : payment.status === "verified" ? "completed" : payment.status === "rejected" ? "rejected" : payment.status === "expired" ? "expired" : "processing"} /><span className="ml-2 text-xs text-slate-500">{prettyStatus(payment.status)}</span></td><td className="px-5 py-4 text-right">{payment.gateway === "cashfree" ? <span className="text-xs text-slate-500">Cashfree</span> : payment.status === "submitted" ? <div className="flex justify-end gap-2"><button onClick={() => decidePayment(payment, "verify")} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">Verify bank credit</button><button onClick={() => decidePayment(payment, "reject")} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">Reject</button></div> : payment.status === "created" ? <button onClick={() => decidePayment(payment, "reject")} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">Mark not received / close</button> : <span className="text-xs text-slate-400">No action</span>}</td></tr>)}{!payments.length && <tr><td colSpan="7" className="px-5 py-12 text-center text-sm text-slate-400">{paymentBusy ? "Loading payments..." : "No payment submissions yet."}</td></tr>}</tbody></table></div>
                     </section>}
                 </main>
             </div>
 
             {statusEditor && (
-                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0c1d33]/65 p-3 backdrop-blur-sm sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget && !updatingId) setStatusEditor(null); }}>
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0c1d33]/65 p-3 backdrop-blur-sm sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget && !updatingId) closeStatusEditor(); }}>
                     <section className="flex max-h-[94vh] w-full max-w-2xl flex-col overflow-hidden rounded-[28px] border border-white/60 bg-white shadow-[0_24px_80px_rgba(10,31,55,0.28)]">
                         <div className="shrink-0 bg-gradient-to-r from-[#12324a] to-[#087e78] px-5 py-5 text-white sm:px-7">
                             <div className="flex items-start justify-between gap-4">
@@ -461,7 +504,7 @@ export default function AdminDashboard() {
                                         <p className="mt-1 text-xs text-white/75">{statusEditor.request.request_number} · {statusEditor.request.full_name}</p>
                                     </div>
                                 </div>
-                                <button onClick={() => setStatusEditor(null)} disabled={!!updatingId} aria-label="Close status editor" className="rounded-xl border border-white/20 bg-white/10 p-2 text-white transition hover:bg-white/20 disabled:opacity-50"><X size={18} /></button>
+                                <button onClick={closeStatusEditor} disabled={!!updatingId} aria-label="Close status editor" className="rounded-xl border border-white/20 bg-white/10 p-2 text-white transition hover:bg-white/20 disabled:opacity-50"><X size={18} /></button>
                             </div>
                         </div>
 
@@ -544,7 +587,7 @@ export default function AdminDashboard() {
                         <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 bg-white px-4 py-4 sm:flex-row sm:justify-between sm:px-7">
                             <p className="hidden items-center gap-2 self-center text-[11px] text-slate-400 sm:flex"><ShieldCheck size={14} /> Changes are recorded in the admin activity log.</p>
                             <div className="flex justify-end gap-2">
-                                <button onClick={() => setStatusEditor(null)} disabled={!!updatingId} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+                                <button onClick={closeStatusEditor} disabled={!!updatingId} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50">Cancel</button>
                                 <button onClick={updateStatus} disabled={!!updatingId || statusEditor.nextStatus === statusEditor.request.status || (statusEditor.nextStatus === "completed" && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber.trim())) || (["rejected", "cancelled"].includes(statusEditor.nextStatus) && (statusRemark.trim().length < 5 || customerMessage.trim().length < 5))} className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${statusEditor.nextStatus === "completed" ? "bg-emerald-700 hover:bg-emerald-800" : ["rejected", "cancelled"].includes(statusEditor.nextStatus) ? "bg-rose-700 hover:bg-rose-800" : "bg-[#17365d] hover:bg-[#102744]"}`}>{updatingId ? <LoaderCircle size={15} className="animate-spin" /> : statusEditor.nextStatus === "completed" ? <Mail size={15} /> : <Check size={15} />} {updatingId ? "Processing..." : statusEditor.nextStatus === "completed" ? "Complete & Send PAN" : "Save status"}</button>
                             </div>
                         </div>
@@ -562,7 +605,7 @@ export default function AdminDashboard() {
                         <div className="space-y-6 p-5 sm:p-7">
                             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-50 to-white p-4 sm:p-5">
                                 <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Current application status</p><div className="mt-2"><StatusBadge status={selected.status} /></div></div>
-                                <button onClick={() => openStatusEditor(selected)} disabled={updatingId === selected.id || Boolean(selected.payment_status && selected.payment_status !== "verified")} title={selected.payment_status && selected.payment_status !== "verified" ? "Payment must be verified before processing this request." : "Change request status"} className="inline-flex items-center gap-2 rounded-xl bg-[#17365d] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#102744] disabled:cursor-not-allowed disabled:opacity-40"><SlidersHorizontal size={15} /> {selected.payment_status && selected.payment_status !== "verified" ? "Payment pending" : "Change status"}</button>
+                                <button onClick={() => openStatusEditor(selected)} disabled={updatingId === selected.id || !canProcess(selected)} title={!canProcess(selected) ? "Payment must be verified before processing this request." : "Change request status"} className="inline-flex items-center gap-2 rounded-xl bg-[#17365d] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#102744] disabled:cursor-not-allowed disabled:opacity-40"><SlidersHorizontal size={15} /> {!canProcess(selected) ? "View only" : "Change status"}</button>
                             </div>
                             <div>
                                 <h3 className="mb-3 text-sm font-bold text-[#172b45]">Customer information</h3>
@@ -601,8 +644,8 @@ export default function AdminDashboard() {
                                 </div>
                             </div>
                             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
-                                <div className="flex items-start gap-3"><ShieldCheck size={19} className="mt-0.5 shrink-0 text-amber-700" /><div className="min-w-0 flex-1"><p className="text-sm font-bold text-amber-900">Sensitive identity information</p><p className="mt-1 text-xs leading-5 text-amber-800">Aadhaar is masked by default. Reveal only when strictly necessary for an authorised task. Each reveal is recorded in the activity log.</p>
-                                    <div className="mt-3 flex flex-wrap items-center gap-3"><span className="font-mono text-sm font-semibold text-amber-950">{selected.aadhaar_last4 ? `XXXX XXXX ${selected.aadhaar_last4}` : "Not available"}</span><button onClick={revealAadhaar} disabled={revealBusy || !selected.aadhaar_last4} className="inline-flex items-center gap-2 rounded-lg bg-[#17365d] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#102744] disabled:opacity-50">{revealBusy ? <LoaderCircle size={14} className="animate-spin" /> : <Eye size={14} />}{revealBusy ? "Loading..." : "Reveal Aadhaar"}</button>{revealedAadhaar && <span className="rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono text-sm font-bold tracking-wider text-amber-950">{revealedAadhaar}</span>}</div>
+                                <div className="flex items-start gap-3"><ShieldCheck size={19} className="mt-0.5 shrink-0 text-amber-700" /><div className="min-w-0 flex-1"><p className="text-sm font-bold text-amber-900">Sensitive identity information</p><p className="mt-1 text-xs leading-5 text-amber-800">Aadhaar is masked by default. Reveal only when strictly necessary for an authorised task. A verified payment is required. Each reveal is logged and hidden after 30 seconds.</p>
+                                    <div className="mt-3 flex flex-wrap items-center gap-3"><span className="font-mono text-sm font-semibold text-amber-950">{selected.aadhaar_last4 ? `XXXX XXXX ${selected.aadhaar_last4}` : "Not available"}</span><button onClick={revealAadhaar} disabled={revealBusy || !selected.aadhaar_last4 || !canProcess(selected)} className="inline-flex items-center gap-2 rounded-lg bg-[#17365d] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#102744] disabled:opacity-50">{revealBusy ? <LoaderCircle size={14} className="animate-spin" /> : <Eye size={14} />}{revealBusy ? "Loading..." : "Reveal Aadhaar"}</button>{revealedAadhaar?.id === selected.id && <span className="rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono text-sm font-bold tracking-wider text-amber-950">{revealedAadhaar.value}</span>}</div>
                                 </div></div>
                             </div>
                             <div>

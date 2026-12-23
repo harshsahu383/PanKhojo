@@ -1,3 +1,4 @@
+import { requestNumber as newRequestNumber } from "../utils/reference.js";
 
 import pool from "../config/db.js";
 
@@ -7,9 +8,7 @@ export const createRequest = async (data) => {
     try {
         await connection.beginTransaction();
 
-        const requestNumber = `PK-${Date.now()}-${Math.floor(
-            1000 + Math.random() * 9000
-        )}`;
+        const requestNumber = newRequestNumber();
 
         const [result] = await connection.execute(
             `INSERT INTO service_requests
@@ -65,7 +64,7 @@ export const getRequests = async ({
     search
 }) => {
     // Ensure LIMIT and OFFSET are safe integers.
-    const safePage = Math.max(1, Math.floor(Number(page) || 1));
+    const safePage = Math.min(100000, Math.max(1, Math.floor(Number(page) || 1)));
     const safeLimit = Math.min(50, Math.max(1, Math.floor(Number(limit) || 10)));
     const offset = (safePage - 1) * safeLimit;
 
@@ -92,7 +91,7 @@ export const getRequests = async ({
 
     const [rows] = await pool.execute(
         `SELECT
-            id, request_number, full_name, email, phone, aadhaar_last4,
+            id, request_number, full_name, email, phone,
             status, created_at, updated_at,
             (SELECT po.status FROM payment_orders po WHERE po.request_id = service_requests.id LIMIT 1) AS payment_status,
             (SELECT l.description
@@ -147,7 +146,8 @@ export const getRequestById = async (id) => {
 
 export const getEncryptedAadhaarById = async (id) => {
     const [rows] = await pool.execute(
-        `SELECT aadhaar_encrypted FROM service_requests WHERE id = ? LIMIT 1`,
+        `SELECT aadhaar_encrypted FROM service_requests sr WHERE id = ?
+         AND EXISTS (SELECT 1 FROM payment_orders po WHERE po.request_id = sr.id AND po.status IN ('verified','paid')) LIMIT 1`,
         [id]
     );
     return rows[0]?.aadhaar_encrypted || null;
@@ -168,7 +168,8 @@ export const updateRequestStatus = async ({
         const [result] = await connection.execute(
             `UPDATE service_requests
        SET status = ?, customer_message = ?
-       WHERE id = ?`,
+       WHERE id = ? AND pan_delivery_sent_at IS NULL
+         AND EXISTS (SELECT 1 FROM payment_orders po WHERE po.request_id = service_requests.id AND po.status IN ('verified','paid'))`,
             [status, ["rejected", "cancelled"].includes(status) ? (customerMessage || null) : null, requestId]
         );
 
@@ -264,10 +265,11 @@ export const completeRequestWithPan = async ({ requestId, adminId, panEncrypted 
     try {
         await connection.beginTransaction();
         const [rows] = await connection.execute(
-            `SELECT id, status, pan_delivery_sent_at FROM service_requests WHERE id = ? FOR UPDATE`, [requestId]
+            `SELECT id, status, pan_delivery_sent_at FROM service_requests sr WHERE id = ?
+             AND EXISTS (SELECT 1 FROM payment_orders po WHERE po.request_id = sr.id AND po.status IN ('verified','paid')) FOR UPDATE`, [requestId]
         );
         if (!rows[0]) { await connection.rollback(); return { found: false }; }
-        if (rows[0].status === "completed" && rows[0].pan_delivery_sent_at) {
+        if (rows[0].pan_delivery_sent_at) {
             await connection.rollback(); return { found: true, alreadyDelivered: true };
         }
         await connection.execute(

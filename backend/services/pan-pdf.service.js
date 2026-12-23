@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import PDFDocument from "pdfkit";
 
 const COLORS = {
@@ -29,7 +30,8 @@ export const createProtectedPanPdf = ({ fullName, requestNumber, panNumber, pass
             size: "A4",
             margins: { top: 42, bottom: 42, left: 46, right: 46 },
             userPassword: password,
-            ownerPassword: `${password}-owner`,
+            ownerPassword: randomBytes(32).toString("base64url"),
+            pdfVersion: "1.7ext3",
             permissions: {
                 printing: "highResolution",
                 modifying: false,

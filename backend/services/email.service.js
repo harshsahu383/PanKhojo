@@ -31,6 +31,7 @@ export const sendTransactionalEmail = async ({ to, subject, html, text, attachme
 
     const response = await fetch(RESEND_API_URL, {
         method: "POST",
+        redirect: "error",
         headers: {
             Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json"
@@ -40,7 +41,7 @@ export const sendTransactionalEmail = async ({ to, subject, html, text, attachme
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-        console.error("Resend email failed:", response.status, result.name || result.message || "Provider error");
+        console.error("Resend email failed:", response.status);
         return { sent: false, reason: "provider_error" };
     }
     return { sent: true, id: result.id };

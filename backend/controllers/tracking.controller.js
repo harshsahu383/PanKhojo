@@ -26,7 +26,7 @@ export const trackRequest = async (req, res) => {
 
     return res.status(200).json({ success: true, tracking: result });
   } catch (error) {
-    console.error("Public request tracking error:", error.message);
+    console.error("Public request tracking error.");
     return res.status(500).json({ success: false, message: "Tracking is temporarily unavailable. Please try again later." });
   }
 };

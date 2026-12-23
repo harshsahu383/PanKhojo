@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, Search, ShieldCheck, Clock3, CheckCircle2, Circle, RefreshCw, Fingerprint } from "lucide-react";
 
-const API = import.meta.env.VITE_API_BASE_URL || "http://localhost:4000";
+import { API } from "./api.js";
 const labels = {
   en: {
     back: "Back to home", title: "Track your request", intro: "Enter the request reference from your PANKhojo email and the email address registered with your request.",

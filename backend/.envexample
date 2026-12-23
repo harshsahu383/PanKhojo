@@ -7,10 +7,14 @@ DB_USER=
 DB_PASSWORD=
 DB_NAME=
 
-# Generate a fresh random secret locally; never commit or share it.
-JWT_SECRET=
+NODE_ENV=development
+ADMIN_ALLOWED_ORIGINS=http://localhost:5173
+DB_SERVER_PUBLIC_KEY_FILE=
+DB_CA_FILE=
+BACKEND_PUBLIC_URL=http://localhost:4000
+# Use a 32-byte key encoded as hexadecimal. Keep the existing key on upgrades.
 AADHAAR_ENCRYPTION_KEY=
-TEST_REQUESTS_ENABLED=
+TEST_REQUESTS_ENABLED=false
 
 # Required only when creating the first admin account:
 ADMIN_INITIAL_NAME=
@@ -25,4 +29,9 @@ PANKHOJO_UPI_NAME=
 PANKHOJO_UPI_QR_IMAGE=
 CORS_ALLOWED_ORIGINS=
 TRUST_PROXY_HOPS=
-DB_SSL=
+DB_SSL=false
+CASHFREE_ENV=sandbox
+CASHFREE_CLIENT_ID=
+CASHFREE_CLIENT_SECRET=
+CASHFREE_API_VERSION=2023-08-01
+ADMIN_NOTIFICATION_EMAIL=

@@ -7,7 +7,7 @@ import {
   ShieldCheck, UserRound, X, CalendarDays, MapPin, ChevronDown
 } from "lucide-react";
 
-const API = import.meta.env.VITE_API_BASE_URL || "http://localhost:4000";
+import { API } from "./api.js";
 
 // QR image paths are served by the backend. Absolute HTTPS URLs and image data URLs
 // are also supported. Relative values such as /public/upi-qr.png resolve against API.
@@ -15,7 +15,7 @@ const resolveQrImageUrl = (value) => {
   const source = String(value || "").trim();
   if (!source) return "";
   if (/^(https?:\/\/|data:image\/)/i.test(source)) return source;
-  return new URL(source.replace(/^\/+/, ""), `${API.replace(/\/+$/, "")}/`).toString();
+  return new URL(source.replace(/^\/+/, ""), `${API || window.location.origin}/`).toString();
 };
 
 const createMaskedPanPreview = () => {
@@ -366,13 +366,13 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
     setError(""); setBusy(true);
     try {
       const response = await fetch(`${API}/api/payments/cashfree/create-order`, {
+        credentials: "include", redirect: "error",
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...form, consent: true, consentDetails: { privacyAccepted, termsAccepted, privacyVersion: "1.0", termsVersion: "1.0" } })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || t.failed);
       setPaymentDetails(data);
-      sessionStorage.setItem("pankhojo_cashfree_payment", JSON.stringify({ paymentReference: data.paymentReference, email: form.email, createdAt: Date.now() }));
       const Cashfree = await loadCashfreeSdk();
       const cashfree = Cashfree({ mode: data.environment === "production" ? "production" : "sandbox" });
       const checkoutResult = await cashfree.checkout({ paymentSessionId: data.paymentSessionId, redirectTarget: "_self" });

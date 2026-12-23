@@ -20,8 +20,8 @@ const createInitialAdmin = async () => {
             );
         }
 
-        if (password.length < 12) {
-            throw new Error("Admin password must contain at least 12 characters.");
+        if (password.length < 12 || Buffer.byteLength(password) > 72) {
+            throw new Error("Admin password must contain at least 12 characters and at most 72 bytes.");
         }
 
         const existingAdmin = await findAdminByEmail(email);

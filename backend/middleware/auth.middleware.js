@@ -1,75 +1,34 @@
-
-import jwt from "jsonwebtoken";
 import pool from "../config/db.js";
+import { ADMIN_COOKIE, sessionHash } from "../utils/session.js";
 
-export const authenticateAdmin = async (req, res, next) => {
-    try {
-        const authorization = req.headers.authorization;
-
-        if (!authorization?.startsWith("Bearer ")) {
-            return res.status(401).json({
-                success: false,
-                message: "Authentication required."
-            });
-        }
-
-        const token = authorization.slice(7);
-
-        const decoded = jwt.verify(
-            token,
-            process.env.JWT_SECRET,
-            {
-                issuer: "pankhojo-api",
-                audience: "pankhojo-admin"
-            }
-        );
-
-        if (!decoded.id || decoded.role !== "admin") {
-            return res.status(403).json({
-                success: false,
-                message: "Administrator access required."
-            });
-        }
-
-        const [admins] = await pool.execute(
-            `SELECT id, name, email, role, is_active
-       FROM admins
-       WHERE id = ?
-       LIMIT 1`,
-            [decoded.id]
-        );
-
-        const admin = admins[0];
-
-        if (!admin || !admin.is_active || admin.role !== "admin") {
-            return res.status(401).json({
-                success: false,
-                message: "Administrator account is inactive or unavailable."
-            });
-        }
-
-        req.admin = {
-            id: admin.id,
-            name: admin.name,
-            email: admin.email,
-            role: admin.role
-        };
-
-        next();
-    } catch (error) {
-        if (error.name === "JsonWebTokenError" ||
-            error.name === "TokenExpiredError") {
-            return res.status(401).json({
-                success: false,
-                message: "Invalid or expired session."
-            });
-        }
-
-        console.error("Admin authentication error:", error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: "Authentication could not be completed."
-        });
+// Forms cannot set this header. Cross-origin browser scripts must pass preflight.
+// Same-origin GET requests may omit Origin. Check the configured admin host too.
+export function requireAdminClient(req, res, next) {
+    const origin = req.get("Origin") || (req.method === "GET" && req.get("Sec-Fetch-Site") === "same-origin"
+        ? req.protocol + "://" + req.get("Host") : null);
+    if (req.get("X-PK-Admin") !== "1" || !req.app.locals.adminOrigins.includes(origin)) {
+        return res.status(403).json({ success: false, message: "Administrator origin required." });
     }
-};
+    next();
+}
+
+async function checkSession(req, res, next) {
+    const hash = sessionHash(req, ADMIN_COOKIE);
+    if (hash) {
+        const [rows] = await pool.execute(
+            `SELECT a.id, a.name, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(3), s.expires_at) AS remaining
+             FROM admin_sessions s JOIN admins a ON a.id = s.admin_id
+             WHERE s.session_hash = ? AND s.expires_at > UTC_TIMESTAMP(3)
+               AND a.is_active = 1 AND a.role = 'admin'
+               AND s.credential_hash = UNHEX(SHA2(a.password_hash, 256)) LIMIT 1`,
+            [hash]
+        );
+        if (rows.length) {
+            req.admin = rows[0];
+            return next();
+        }
+    }
+    return res.status(401).json({ success: false, message: "Sign in to continue." });
+}
+
+export const authenticateAdmin = [requireAdminClient, checkSession];

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, Search, ShieldCheck, Clock3, CheckCircle2, AlertCircle, RefreshCw, CreditCard } from "lucide-react";
 
-const API = import.meta.env.VITE_API_BASE_URL || "http://localhost:4000";
+import { API } from "./api.js";
 const labels = {
   created: { title: "Payment not yet submitted", tone: "amber", icon: Clock3 },
   expired: { title: "Checkout expired and cancelled", tone: "red", icon: AlertCircle },

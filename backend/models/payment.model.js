@@ -1,3 +1,4 @@
+import { requestNumber as newRequestNumber } from "../utils/reference.js";
 import pool from "../config/db.js";
 
 export const insertManualPayment = async ({ paymentReference, amount, currency = "INR", customerPayload }) => {
@@ -39,11 +40,18 @@ export const submitCustomerUtr = async ({ paymentReference, utr, customerPayload
   try {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      `SELECT * FROM payment_orders WHERE payment_reference = ? FOR UPDATE`,
+      `SELECT * FROM payment_orders WHERE payment_reference = ? AND (gateway IS NULL OR gateway = 'manual') FOR UPDATE`,
       [paymentReference]
     );
     const order = rows[0];
     if (!order) {
+      await connection.rollback();
+      return { updated: false, reason: "not_found" };
+    }
+
+    const lead = typeof order.customer_payload === "string" ? JSON.parse(order.customer_payload) : order.customer_payload;
+    if (lead?.email?.toLowerCase() !== customerPayload.email.toLowerCase() || lead.phone !== customerPayload.phone ||
+        lead.fullName !== customerPayload.fullName) {
       await connection.rollback();
       return { updated: false, reason: "not_found" };
     }
@@ -83,10 +91,8 @@ export const submitCustomerUtr = async ({ paymentReference, utr, customerPayload
       return { updated: false, reason: "inactive" };
     }
 
-    const customer = customerPayload || (typeof order.customer_payload === "string"
-      ? JSON.parse(order.customer_payload)
-      : order.customer_payload);
-    const requestNumber = `PK-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const customer = customerPayload;
+    const requestNumber = newRequestNumber();
     const [insert] = await connection.execute(
       `INSERT INTO service_requests
        (request_number, full_name, email, phone, date_of_birth, father_name, city, state,
@@ -139,7 +145,7 @@ export const expirePendingPayments = async () => {
 
 export const listManualPayments = async () => {
   const [rows] = await pool.execute(
-    `SELECT po.id, po.payment_reference, po.amount, po.currency, po.status, po.customer_utr,
+    `SELECT po.id, po.gateway, po.payment_reference, po.amount, po.currency, po.status, po.customer_utr,
             COALESCE(cl.full_name, JSON_UNQUOTE(JSON_EXTRACT(po.customer_payload, '$.fullName'))) AS customer_name,
             COALESCE(cl.email, JSON_UNQUOTE(JSON_EXTRACT(po.customer_payload, '$.email'))) AS customer_email,
             COALESCE(cl.phone, JSON_UNQUOTE(JSON_EXTRACT(po.customer_payload, '$.phone'))) AS customer_phone,
@@ -156,7 +162,7 @@ export const finalizeManualPayment = async ({ paymentReference, adminId, decisio
   try {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      `SELECT * FROM payment_orders WHERE payment_reference = ? FOR UPDATE`,
+      `SELECT * FROM payment_orders WHERE payment_reference = ? AND (gateway IS NULL OR gateway = 'manual') FOR UPDATE`,
       [paymentReference]
     );
     const order = rows[0];
@@ -180,7 +186,7 @@ export const finalizeManualPayment = async ({ paymentReference, adminId, decisio
         const customer = typeof order.customer_payload === "string"
           ? JSON.parse(order.customer_payload)
           : order.customer_payload;
-        const requestNumber = `PK-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const requestNumber = newRequestNumber();
         const [insert] = await connection.execute(
           `INSERT INTO service_requests
            (request_number, full_name, email, phone, date_of_birth, father_name, city, state,
@@ -286,14 +292,16 @@ export const getPublicPaymentTracking = async ({ paymentReference, email }) => {
 
 
 // Cashfree hosted checkout persistence. Payment references are merchant order IDs.
-export const insertCashfreeOrder = async ({ paymentReference, amount, customerPayload, gatewayOrderId, paymentSessionId }) => {
+export const insertCashfreeOrder = async ({ paymentReference, amount, customerPayload, gatewayOrderId, checkoutHash }) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
     await connection.execute(`INSERT INTO payment_orders
-      (payment_reference, amount, currency, customer_payload, status, gateway, gateway_order_id, gateway_payment_session_id, created_at)
-      VALUES (?, ?, 'INR', ?, 'created', 'cashfree', ?, ?, UTC_TIMESTAMP(3))`,
-      [paymentReference, amount, JSON.stringify(customerPayload), gatewayOrderId, paymentSessionId]);
+      (payment_reference, amount, currency, customer_payload, status, gateway, gateway_order_id, created_at)
+      VALUES (?, ?, 'INR', ?, 'created', 'cashfree', ?, UTC_TIMESTAMP(3))`,
+      [paymentReference, amount, JSON.stringify(customerPayload), gatewayOrderId]);
+    await connection.execute(`INSERT INTO checkout_sessions (session_hash, payment_reference, expires_at)
+      VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 30 MINUTE))`, [checkoutHash, paymentReference]);
     await connection.execute(`INSERT INTO customer_leads (payment_reference, full_name, email, phone) VALUES (?, ?, ?, ?)`,
       [paymentReference, customerPayload.fullName, customerPayload.email, customerPayload.phone]);
     await connection.commit();
@@ -302,8 +310,7 @@ export const insertCashfreeOrder = async ({ paymentReference, amount, customerPa
 };
 
 export const getCashfreeOrder = async (paymentReference) => {
-  const [rows] = await pool.execute(`SELECT id, payment_reference, amount, currency, customer_payload, status, gateway,
-    gateway_order_id, gateway_payment_session_id, gateway_payment_id, gateway_payment_status, request_id, created_at
+  const [rows] = await pool.execute(`SELECT gateway_order_id
     FROM payment_orders WHERE payment_reference = ? AND gateway = 'cashfree' LIMIT 1`, [paymentReference]);
   return rows[0] || null;
 };
@@ -338,7 +345,7 @@ export const markCashfreePaymentExpired = async ({ paymentReference, paymentStat
     [paymentStatus, paymentReference]);
 };
 
-export const finalizeCashfreePayment = async ({ paymentReference, paymentId, paymentStatus, paidAmount, paidCurrency = 'INR', eventId }) => {
+export const finalizeCashfreePayment = async ({ paymentReference, paymentId, paymentStatus, paidAmount, paidCurrency, eventId }) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -351,13 +358,13 @@ export const finalizeCashfreePayment = async ({ paymentReference, paymentId, pay
       return { updated: false, alreadyPaid: true, request: existing[0] || null };
     }
     if (paymentStatus !== 'SUCCESS') { await connection.rollback(); return { updated: false, reason: 'payment_not_success' }; }
-    if (paidAmount == null || Math.round(Number(paidAmount) * 100) !== Number(order.amount) || paidCurrency !== 'INR') {
+    if (!paymentId || paidAmount == null || paidCurrency !== order.currency || Math.round(Number(paidAmount) * 100) !== Number(order.amount) || paidCurrency !== 'INR') {
       await connection.rollback();
       throw new Error('Cashfree payment amount or currency does not match the merchant order.');
     }
     const customer = typeof order.customer_payload === 'string' ? JSON.parse(order.customer_payload) : order.customer_payload;
     if (!customer?.aadhaarEncrypted || !customer?.aadhaarLast4) throw new Error('Encrypted request details are missing for this Cashfree order.');
-    const requestNumber = `PK-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const requestNumber = newRequestNumber();
     const [insert] = await connection.execute(`INSERT INTO service_requests
       (request_number, full_name, email, phone, date_of_birth, father_name, city, state,
        aadhaar_encrypted, aadhaar_last4, privacy_consent, terms_consent, privacy_policy_version, terms_version, consented_at, status)
@@ -377,14 +384,18 @@ export const finalizeCashfreePayment = async ({ paymentReference, paymentId, pay
   finally { connection.release(); }
 };
 
-export const getCashfreePublicStatus = async (paymentReference, email) => {
+export const getCashfreePublicStatus = async (paymentReference, email, checkoutHash) => {
   const [rows] = await pool.execute(`SELECT po.payment_reference, po.amount, po.currency, po.status, po.gateway_payment_status,
-    po.gateway_payment_id, po.created_at, po.verified_at, sr.request_number,
-    cl.full_name AS customer_name, cl.email AS customer_email, cl.phone AS customer_phone
+    po.gateway_payment_id, po.created_at, po.verified_at, sr.request_number
     FROM payment_orders po
     LEFT JOIN service_requests sr ON sr.id = po.request_id
     JOIN customer_leads cl ON cl.payment_reference = po.payment_reference
-    WHERE po.payment_reference = ? AND LOWER(cl.email) = LOWER(?) AND po.gateway = 'cashfree' LIMIT 1`,
-    [paymentReference, email]);
+    WHERE po.payment_reference = ? AND po.gateway = 'cashfree' AND (
+      LOWER(cl.email) = LOWER(?) OR EXISTS (
+        SELECT 1 FROM checkout_sessions cs
+        WHERE cs.session_hash = ? AND BINARY cs.payment_reference = BINARY po.payment_reference
+          AND cs.expires_at > UTC_TIMESTAMP(3)
+      )
+    ) LIMIT 1`, [paymentReference, email || null, email ? null : checkoutHash]);
   return rows[0] || null;
 };

@@ -1,5 +1,7 @@
 
 import { useEffect, useState } from "react";
+import CookiePreferences from "./components/CookiePreferences.jsx";
+import { useLanguage } from "./cookies.js";
 import RequestPreview from "./RequestPreview.jsx";
 import TrackRequest from "./TrackRequest.jsx";
 import TrackPayment from "./TrackPayment.jsx";
@@ -333,7 +335,7 @@ function SectionHeading({ eyebrow, title, description }) {
 }
 
 function App() {
-  const [language, setLanguage] = useState("en");
+  const [language, setLanguage] = useLanguage();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [activeFaq, setActiveFaq] = useState(0);
   const [showRequestPreview, setShowRequestPreview] = useState(false);
@@ -851,6 +853,7 @@ function App() {
               </a>
               <div className="mt-4 flex flex-col gap-3 text-sm text-slate-400">
                 <a href="/pan-number-guide" className="transition hover:text-white">PAN knowledge centre</a>
+                <CookiePreferences language={language} />
                 <a href="/privacy-policy" className="transition hover:text-white">Privacy Policy</a>
                 <a href="/refund-policy" className="transition hover:text-white">Cancellation & Refund Policy</a>
                 <a href="/terms-and-conditions" className="transition hover:text-white">Terms & Conditions</a>

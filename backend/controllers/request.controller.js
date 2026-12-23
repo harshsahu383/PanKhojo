@@ -1,4 +1,5 @@
 
+import { note } from "../utils/validation.js";
 import { z } from "zod";
 import { decryptAadhaar, encryptAadhaar } from "../utils/aadhaar.crypto.js";
 import { randomBytes } from "node:crypto";
@@ -45,10 +46,10 @@ const statusSchema = z.object({
         "rejected",
         "cancelled"
     ]),
-    description: z.string().trim().max(500).optional(),
-    customerMessage: z.string().trim().max(500).optional(),
+    description: note.optional(),
+    customerMessage: note.optional(),
     panNumber: z.string().trim().regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/).optional()
-}).superRefine((value, ctx) => {
+}).strict().superRefine((value, ctx) => {
     if (value.status === "completed" && !value.panNumber) ctx.addIssue({ code: "custom", path: ["panNumber"], message: "Enter a valid PAN number to complete and deliver this request." });
     if (["rejected", "cancelled"].includes(value.status)) {
         if (!value.description || value.description.trim().length < 5) ctx.addIssue({ code: "custom", path: ["description"], message: "An internal remark of at least 5 characters is required." });
@@ -96,7 +97,7 @@ export const submitRequest = async (req, res) => {
             fullName: customerData.fullName,
             requestNumber: result.requestNumber
         }).catch((error) => {
-            console.error("Request confirmation email error:", error.message);
+            console.error("Request confirmation email error.");
             return { sent: false, reason: "send_error" };
         });
 
@@ -107,7 +108,7 @@ export const submitRequest = async (req, res) => {
             emailSent: emailResult.sent
         });
     } catch (error) {
-        console.error("Request submission error:", error.message);
+        console.error("Request submission error.");
 
         return res.status(500).json({
             success: false,
@@ -118,8 +119,9 @@ export const submitRequest = async (req, res) => {
 
 export const listRequests = async (req, res) => {
     try {
-        const page = Math.max(1, Number(req.query.page) || 1);
-        const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
+        const filters = req.method === "POST" ? req.body : req.query;
+        const page = Math.min(100000, Math.max(1, Math.floor(Number(filters.page) || 1)));
+        const limit = Math.min(50, Math.max(1, Number(filters.limit) || 10));
 
         const allowedStatuses = [
             "pending",
@@ -129,8 +131,8 @@ export const listRequests = async (req, res) => {
             "cancelled"
         ];
 
-        const status = req.query.status || undefined;
-        const search = String(req.query.search || "").trim().slice(0, 100);
+        const status = filters.status || undefined;
+        const search = String(filters.search || "").trim().slice(0, 100);
 
         if (status && !allowedStatuses.includes(status)) {
             return res.status(400).json({
@@ -152,7 +154,7 @@ export const listRequests = async (req, res) => {
             totalPages: Math.ceil(result.total / limit)
         });
     } catch (error) {
-        console.error("List requests error:", error.message);
+        console.error("List requests error.");
 
         return res.status(500).json({
             success: false,
@@ -189,7 +191,7 @@ export const getRequestDetails = async (req, res) => {
             logs
         });
     } catch (error) {
-        console.error("Request details error:", error.message);
+        console.error("Request details error.");
 
         return res.status(500).json({
             success: false,
@@ -206,13 +208,13 @@ export const revealRequestAadhaar = async (req, res) => {
         }
         const encrypted = await getEncryptedAadhaarById(id);
         if (!encrypted) {
-            return res.status(404).json({ success: false, message: "Aadhaar value not found for this request." });
+            return res.status(404).json({ success: false, message: "Identity information unavailable. Check payment status." });
         }
         const aadhaarNumber = decryptAadhaar(encrypted);
         await recordAadhaarAccess({ requestId: id, adminId: req.admin.id });
         return res.status(200).json({ success: true, aadhaarNumber });
     } catch (error) {
-        console.error("Aadhaar reveal error:", error.message);
+        console.error("Aadhaar reveal error.");
         return res.status(500).json({ success: false, message: "Unable to reveal Aadhaar. Check encryption configuration." });
     }
 };
@@ -233,7 +235,7 @@ export const changeRequestStatus = async (req, res) => {
         if (!validation.success) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid status update.",
+                message: "Check the status fields and remove any PAN or Aadhaar number from notes.",
                 errors: validation.error.flatten().fieldErrors
             });
         }
@@ -242,10 +244,10 @@ export const changeRequestStatus = async (req, res) => {
         if (status === "completed") {
             const normalizedPan = panNumber.toUpperCase();
             const updated = await completeRequestWithPan({ requestId: id, adminId: req.admin.id, panEncrypted: encryptAadhaar(normalizedPan) });
-            if (!updated.found) return res.status(404).json({ success: false, message: "Request not found." });
+            if (!updated.found) return res.status(404).json({ success: false, message: "Request unavailable. Check payment and delivery status." });
             if (updated.alreadyDelivered) return res.status(409).json({ success: false, message: "PAN result has already been delivered for this request." });
             const request = await getRequestById(id);
-            const password = randomBytes(9).toString("base64url");
+            const password = randomBytes(18).toString("base64url");
             const pdfBuffer = await createProtectedPanPdf({ fullName: request.full_name, requestNumber: request.request_number, panNumber: normalizedPan, password });
             const delivery = await sendPanResultEmail({ email: request.email, fullName: request.full_name, requestNumber: request.request_number, pdfBuffer });
             if (!delivery.sent) return res.status(502).json({ success: false, message: "Request marked completed, but the result email could not be sent. Please check email configuration and retry with support." });
@@ -255,12 +257,12 @@ export const changeRequestStatus = async (req, res) => {
             return res.status(200).json({ success: true, message: "Request completed. Password-protected PAN PDF and separate password email sent.", emailSent: true, passwordEmailSent: true });
         }
         const updated = await updateRequestStatus({ requestId: id, adminId: req.admin.id, status, description, customerMessage });
-        if (!updated) return res.status(404).json({ success: false, message: "Request not found." });
+        if (!updated) return res.status(404).json({ success: false, message: "Request unavailable. Check payment and delivery status." });
         const request = await getRequestById(id);
-        const emailResult = request ? await sendRequestStatusUpdate({ email: request.email, fullName: request.full_name, requestNumber: request.request_number, status, customerMessage: ["rejected", "cancelled"].includes(status) ? customerMessage : "" }).catch((error) => { console.error("Request status email error:", error.message); return { sent: false }; }) : { sent: false };
+        const emailResult = request ? await sendRequestStatusUpdate({ email: request.email, fullName: request.full_name, requestNumber: request.request_number, status, customerMessage: ["rejected", "cancelled"].includes(status) ? customerMessage : "" }).catch((error) => { console.error("Request status email error."); return { sent: false }; }) : { sent: false };
         return res.status(200).json({ success: true, message: emailResult.sent ? "Request status updated and customer notified." : "Request status updated. Email could not be sent; the customer can still see the status on the tracking page.", emailSent: emailResult.sent });
     } catch (error) {
-        console.error("Update request status error:", error.message);
+        console.error("Update request status error.");
 
         return res.status(500).json({
             success: false,

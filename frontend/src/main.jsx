@@ -15,6 +15,16 @@ const path = window.location.pathname.replace(/\/+$/, "") || "/";
 const isAdminApp =
     import.meta.env.VITE_APP_MODE === "admin" ||
     window.location.hostname.toLowerCase() === "admin.pankhojo.in";
+// Remove old credentials and checkout email on upgrade, even when landing outside /admin.
+try {
+    sessionStorage.removeItem("pk_admin_token");
+    sessionStorage.removeItem("pankhojo_cashfree_payment");
+} catch { /* Storage may be disabled. */ }
+
+if (isAdminApp || path.startsWith("/admin") || path === "/payment-return" ||
+    /[?&](cashfree_order_id=|track=1|payment=1)/.test(location.search)) {
+    document.querySelector('meta[name="robots"]')?.setAttribute("content", "noindex,nofollow");
+}
 const pages = {
     "/how-pankhojo-works": HowItWorksPage,
     "/pan-number-guide": PanGuidePage,
@@ -34,7 +44,7 @@ else if (path !== "/") Root = NotFoundPage;
 const prerenderedPaths = new Set(["/", ...Object.keys(pages)]);
 const appTree = <StrictMode><Root /></StrictMode>;
 
-if (prerenderedPaths.has(path) && !path.startsWith("/admin") && !isAdminApp) {
+if (import.meta.env.PROD && prerenderedPaths.has(path) && !path.startsWith("/admin") && !isAdminApp) {
     hydrateRoot(document.getElementById("root"), appTree);
 } else {
     createRoot(document.getElementById("root")).render(appTree);
