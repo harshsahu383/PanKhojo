@@ -1,5 +1,13 @@
 # PANKhojo security and rollout
 
+## Manual admin deployment on Netlify
+
+Run `npm run build:admin` in `frontend`. Upload **the entire `frontend/build/admin` folder** to the existing Netlify project for `admin.pankhojo.in`. Keep the generated `_redirects` and `_headers` files. This is separate from the public site's `dist` folder. Repeat this step after changing the admin client, even if GitHub automatically deploys the public site.
+
+The admin build sends browser requests to its own `/api` path. Netlify forwards them to `https://pankhojo.onrender.com` by default. Set `VITE_API_BASE_URL` at build time to override that upstream. Set `ADMIN_ALLOWED_ORIGINS=https://admin.pankhojo.in` on Render. Keep the browser origin in this allowlist even though the API is behind a proxy.
+
+Render checks the two session tables at startup. On a missing table it runs the idempotent [session migration](backend/migrations/003_sessions.sql) if its MySQL user can create tables. If it cannot, apply the migration with a database administrator account. Verify `/api/health` returns `sessionsReady: true`. The separate `/health` endpoint only confirms the process is running.
+
 ## Deploy the frontend and API together
 
 1. Back up the target MySQL database. Apply [003_sessions.sql](backend/migrations/003_sessions.sql) to the existing schema before enabling the new API. The migration adds two tables and can be run again. The API user needs select, insert and delete permissions on these tables. Keep the existing Aadhaar encryption key.

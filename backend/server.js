@@ -1,9 +1,17 @@
 import app from "./app.js";
 import pool from "./config/db.js";
+import { ensureSessionSchema } from "./config/session-schema.js";
 import { expirePendingPayments } from "./models/payment.model.js";
 
 const port = Number(process.env.PORT || 4000);
 const host = process.env.NODE_ENV === "production" ? "0.0.0.0" : "localhost";
+
+try {
+  await ensureSessionSchema(pool);
+} catch (error) {
+  // Keep existing payment callbacks available while an operator fixes DB permissions.
+  console.error("Session storage unavailable. Check MySQL and apply migrations/003_sessions.sql.", error.code);
+}
 
 async function sweep() {
   await expirePendingPayments();

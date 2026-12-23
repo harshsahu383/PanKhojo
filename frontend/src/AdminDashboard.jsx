@@ -102,6 +102,7 @@ function Workspace({ reset }) {
         const response = await fetch(API + path, {
             ...options,
             credentials: "include",
+            referrerPolicy: "origin",
             cache: "no-store",
             redirect: "error",
             headers: { "Content-Type": "application/json", "X-PK-Admin": "1" },

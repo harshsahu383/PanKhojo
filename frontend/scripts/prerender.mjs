@@ -4,10 +4,12 @@ import { renderToString } from "react-dom/server";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { deployment } from "../src/deployment.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
-const dist = path.join(root, "dist");
+const manualAdmin = process.argv.includes("--admin");
+const dist = path.join(root, manualAdmin ? "build/admin" : "dist");
 const site = "https://pankhojo.in";
 
 const routes = [
@@ -114,25 +116,43 @@ function makeHead(html, route) {
 }
 
 // Restrict browser connections to the API origin used by this build.
-const env = loadEnv("production", root);
-const api = env.VITE_API_BASE_URL?.replace(/\/+$/, "");
+const mode = manualAdmin ? "admin" : "production";
+const { admin, api, proxy } = deployment(loadEnv(mode, root), mode);
 const headersFile = path.join(dist, "_headers");
 let headers = await readFile(headersFile, "utf8");
 headers = headers.replaceAll("\r\n", "\n");
-if (api) {
-  const { origin, protocol } = new URL(api);
-  if (protocol !== "https:" || origin !== api || origin.includes("*")) {
+if (api || proxy) {
+  const { origin, protocol } = new URL(api || proxy);
+  if (protocol !== "https:" || origin !== (api || proxy) || origin.includes("*")) {
     throw new Error("VITE_API_BASE_URL must be an exact HTTPS origin.");
   }
-  headers = headers.replace("connect-src 'self'", "connect-src 'self' " + origin)
-    .replace("img-src 'self'", "img-src 'self' " + origin);
+  if (proxy) {
+    // The browser stays on the admin origin, so Strict, host-only cookies work
+    // even when the upstream API is on an unrelated hosting domain.
+    await writeFile(path.join(dist, "_redirects"),
+      `/api/*  ${origin}/api/:splat  200!\n/*  /index.html  200\n`);
+  } else {
+    headers = headers.replace("connect-src 'self'", "connect-src 'self' " + origin)
+      .replace("img-src 'self'", "img-src 'self' " + origin);
+  }
 }
-if (env.VITE_APP_MODE === "admin") {
+if (admin) {
   headers = headers.replaceAll(" https://sdk.cashfree.com", "").replaceAll(" https://*.cashfree.com", "")
     .replace("frame-src", "frame-src 'none'")
     .replace("/*\n", "/*\n  X-Robots-Tag: noindex, nofollow\n  Cache-Control: no-store\n");
 }
 await writeFile(headersFile, headers);
+
+if (admin) {
+  const index = path.join(dist, "index.html");
+  const shell = (await readFile(index, "utf8"))
+    .replace(/<title>.*?<\/title>/, "<title>PANKhojo Admin</title>")
+    .replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="noindex,nofollow">')
+    .replace(/<div id="root">[\s\S]*?<\/div>/, '<div id="root"></div>');
+  await writeFile(index, shell);
+  console.log("Built admin site in", dist);
+  process.exit(0);
+}
 
 const vite = await createServer({
   configFile: path.join(root, "vite.config.js"),

@@ -13,6 +13,7 @@ const path = window.location.pathname.replace(/\/+$/, "") || "/";
 // The admin Netlify site sets VITE_APP_MODE=admin. The custom hostname is
 // also recognised so the same build works once admin.pankhojo.in is connected.
 const isAdminApp =
+    import.meta.env.MODE === "admin" ||
     import.meta.env.VITE_APP_MODE === "admin" ||
     window.location.hostname.toLowerCase() === "admin.pankhojo.in";
 // Remove old credentials and checkout email on upgrade, even when landing outside /admin.

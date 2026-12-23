@@ -77,6 +77,43 @@ test("only active administrators can log in", async () => {
     account.role = "admin";
 });
 
+test("a proxied admin GET can use the admin referrer without trusting the proxy host", async () => {
+    const get = (referer, origin) => fetch(base + "/admin/profile", {
+        headers: { "X-Forwarded-Proto": "https", "X-PK-Admin": "1", Referer: referer,
+            ...(origin && { Origin: origin }) }
+    });
+    assert.equal((await get(admin + "/")).status, 401);
+    assert.equal((await get(shop + "/")).status, 403);
+    assert.equal((await get(admin + "/", shop)).status, 403);
+    assert.equal((await get(admin + "/", "null")).status, 403);
+    assert.equal((await get("invalid")).status, 403);
+    const missingOrigin = await fetch(base + "/auth/login", {
+        method: "POST", body: "{}", headers: { "Content-Type": "application/json",
+            "X-PK-Admin": "1", "X-Forwarded-Proto": "https", Referer: admin + "/" }
+    });
+    assert.equal(missingOrigin.status, 403);
+});
+
+test("session setup creates missing tables only and surfaces permission errors", async () => {
+    const { ensureSessionSchema } = await import("../config/session-schema.js");
+    const created = [];
+    const db = { async query(sql) {
+        if (sql.startsWith("SELECT")) {
+            if (created.length < 2) throw Object.assign(new Error(), { code: "ER_NO_SUCH_TABLE" });
+            return;
+        }
+        const match = /^CREATE TABLE IF NOT EXISTS (\w+)/.exec(sql);
+        assert.ok(match);
+        created.push(match[1]);
+    } };
+    await ensureSessionSchema(db);
+    await ensureSessionSchema(db);
+    assert.deepEqual(created, ["admin_sessions", "checkout_sessions"]);
+    await assert.rejects(ensureSessionSchema({ async query() {
+        throw Object.assign(new Error(), { code: "ER_TABLEACCESS_DENIED_ERROR" });
+    } }), { code: "ER_TABLEACCESS_DENIED_ERROR" });
+});
+
 test("opaque session, rotation, restricted profile, logout and invalidation", async () => {
     const login = await call("/auth/login", "POST", credentials);
     assert.deepEqual(await login.json(), { success: true });
