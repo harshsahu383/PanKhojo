@@ -161,7 +161,23 @@ test("free-text notes exclude identity numbers and consent versions match the fo
     assert.ok(!customerSchema.safeParse(request).success);
 });
 
-test("checkout sets an HttpOnly cookie and returns no identity fields on status", async t => {
+test("existing payment reference formats still work for Cashfree status lookups", async t => {
+    const { getCashfreePaymentStatus } = await import("../controllers/cashfree.controller.js");
+    const email = "customer@example.test";
+    t.mock.method(pool, "execute", async (_sql, [reference, registered]) => {
+        assert.equal(registered, email);
+        return [[{ payment_reference: reference, status: "paid" }]];
+    });
+    for (const reference of ["PKC-1700000000000-1234ABCD", "PKC-" + "1234ABCD".repeat(4)]) {
+        const result = await getCashfreePaymentStatus(
+            { params: { reference }, body: { email }, get: () => undefined },
+            { json: data => data }
+        );
+        assert.equal(result.payment.paymentReference, reference);
+    }
+});
+
+test("checkout uses a short Cashfree reference, sets an HttpOnly cookie and returns no identity fields on status", async t => {
     const { createCashfreeOrder, getCashfreePaymentStatus } = await import("../controllers/cashfree.controller.js");
     Object.assign(process.env, {
         CASHFREE_CLIENT_ID: "test", CASHFREE_CLIENT_SECRET: "test", CASHFREE_ENV: "sandbox",
@@ -203,6 +219,7 @@ test("checkout sets an HttpOnly cookie and returns no identity fields on status"
     };
     const result = await createCashfreeOrder({ body: customer }, res);
     assert.equal(res.code, 201);
+    assert.match(reference, /^PKC-[A-HJ-NP-Z2-9]{16}$/);
     assert.equal(result.paymentReference, reference);
     assert.deepEqual(digest(cookie.split("=")[1]), sessionDigest);
     t.mock.method(pool, "execute", async (_sql, values) => {

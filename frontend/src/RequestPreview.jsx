@@ -1,5 +1,6 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { preload } from "react-dom";
 import "./RequestPreview.css";
 import {
   ArrowLeft, ArrowRight, Check, CircleHelp, Copy,
@@ -30,15 +31,31 @@ const createMaskedPanPreview = () => {
   return `${pan.slice(0, 2)}••••${pan.slice(6, 9)}${pan.slice(9)}`;
 };
 
-const loadCashfreeSdk = () => new Promise((resolve, reject) => {
-  if (window.Cashfree) return resolve(window.Cashfree);
-  const script = document.createElement("script");
-  script.src = "https://sdk.cashfree.com/js/v3/cashfree.js";
-  script.async = true;
-  script.onload = () => window.Cashfree ? resolve(window.Cashfree) : reject(new Error("Cashfree checkout could not be initialized."));
-  script.onerror = () => reject(new Error("Unable to load secure payment checkout."));
-  document.head.appendChild(script);
-});
+const cashfreeScript = "https://sdk.cashfree.com/js/v3/cashfree.js";
+let sdkPromise;
+
+function loadCashfreeSdk() {
+  if (window.Cashfree) return Promise.resolve(window.Cashfree);
+  if (sdkPromise) return sdkPromise;
+  sdkPromise = new Promise(resolve => {
+    const script = document.createElement("script");
+    const finish = () => {
+      clearTimeout(timer);
+      script.onload = script.onerror = null;
+      if (!window.Cashfree) {
+        script.remove();
+        sdkPromise = null;
+      }
+      resolve(window.Cashfree);
+    };
+    const timer = setTimeout(finish, 15000);
+    script.src = cashfreeScript;
+    script.async = true;
+    script.onload = script.onerror = finish;
+    document.head.appendChild(script);
+  });
+  return sdkPromise;
+}
 
 const initial = {
   fullName: "",
@@ -330,6 +347,16 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
   const [showUtrForm, setShowUtrForm] = useState(false);
   const [autoChecking, setAutoChecking] = useState(false);
   const [maskedPanPreview, setMaskedPanPreview] = useState(() => createMaskedPanPreview());
+  const checkoutBusy = useRef(false);
+  const checkoutOrder = useRef(null);
+  const warming = useRef(false);
+
+  useEffect(() => {
+    // Wake the API and its database connection while the customer fills out the form.
+    if (warming.current) return;
+    warming.current = true;
+    fetch(`${API}/api/health`, { credentials: "omit", cache: "no-store" }).catch(() => {});
+  }, []);
 
   const update = (e) => {
     const { name, value } = e.target;
@@ -358,27 +385,40 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
       return;
     }
 
+    // Fetch the script during review, but only execute it when the customer pays.
+    preload(cashfreeScript, { as: "script" });
+    checkoutOrder.current = null;
     setMaskedPanPreview(createMaskedPanPreview());
     setStep("review");
   };
 
+  const getCheckoutOrder = async () => {
+    // An SDK load failure can be retried with the same order, only for this review.
+    if (checkoutOrder.current?.validUntil > Date.now()) return checkoutOrder.current.data;
+    const started = Date.now();
+    const response = await fetch(`${API}/api/payments/cashfree/create-order`, {
+      credentials: "include", redirect: "error",
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...form, consent: true, consentDetails: { privacyAccepted, termsAccepted, privacyVersion: "1.0", termsVersion: "1.0" } })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.paymentSessionId) throw new Error(data.message || t.failed);
+    checkoutOrder.current = { data, validUntil: started + 15 * 60 * 1000 };
+    return data;
+  };
+
   const startPayment = async () => {
+    if (checkoutBusy.current) return;
+    checkoutBusy.current = true;
     setError(""); setBusy(true);
     try {
-      const response = await fetch(`${API}/api/payments/cashfree/create-order`, {
-        credentials: "include", redirect: "error",
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, consent: true, consentDetails: { privacyAccepted, termsAccepted, privacyVersion: "1.0", termsVersion: "1.0" } })
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.message || t.failed);
-      setPaymentDetails(data);
-      const Cashfree = await loadCashfreeSdk();
+      const [Cashfree, data] = await Promise.all([loadCashfreeSdk(), getCheckoutOrder()]);
+      if (!Cashfree) throw new Error("Unable to load secure payment checkout. Please try again.");
       const cashfree = Cashfree({ mode: data.environment === "production" ? "production" : "sandbox" });
       const checkoutResult = await cashfree.checkout({ paymentSessionId: data.paymentSessionId, redirectTarget: "_self" });
       if (checkoutResult?.error) throw new Error(checkoutResult.error.message || "Unable to open Cashfree checkout.");
     } catch (err) { setError(err.message || t.failed); }
-    finally { setBusy(false); }
+    finally { checkoutBusy.current = false; setBusy(false); }
   };
 
   const submitPaymentReference = async () => {
@@ -624,7 +664,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
     <main className="pankhojo-request-page min-h-screen bg-[#F3F6F9] text-[#17283D]">
       <header className="border-b border-[#E7ECF1] bg-white">
         <div className="mx-auto flex h-[76px] max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:px-12">
-          <button onClick={onBack} className="flex items-center gap-2 font-semibold text-[#52667D]">
+          <button onClick={onBack} disabled={busy} className="flex items-center gap-2 font-semibold text-[#52667D]">
             <ArrowLeft size={17} />{t.back}
           </button>
           <strong className="text-xl text-[#17365D]">
@@ -841,7 +881,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                       <p className="mt-1 text-xs leading-6 text-[#52716A]">{t.feeNotice} {t.emailNotice}</p>
                     </div>
                     <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-                      <button type="button" onClick={() => { setStep("form"); setError(""); }} className="h-12 rounded-xl border border-[#D6E0E9] px-5 text-sm font-bold text-[#43566D]">{t.editDetails}</button>
+                      <button type="button" disabled={busy} onClick={() => { checkoutOrder.current = null; setStep("form"); setError(""); }} className="h-12 rounded-xl border border-[#D6E0E9] px-5 text-sm font-bold text-[#43566D]">{t.editDetails}</button>
                       <button type="button" onClick={startPayment} disabled={busy} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:opacity-60">{busy ? t.paymentProcessing : t.payNow}<ArrowRight size={17} /></button>
                     </div>
                   </div>
