@@ -11,7 +11,6 @@ if (preview && (process.env.NODE_ENV !== "development" || process.env.DB_HOST !=
 export const recordsEnabled = preview || process.env.CUSTOMER_RECORDS_ENABLED !== "false";
 export const directory = process.env.WORKBOOK_DIRECTORY && path.resolve(process.env.WORKBOOK_DIRECTORY);
 export const password = process.env.WORKBOOK_PASSWORD;
-export const reminderHours = 24;
 export const validPassword = value => typeof value === "string" && value.length >= 9 && value.length <= 128 && !!value.trim();
 
 function hasPrivateArchive() {

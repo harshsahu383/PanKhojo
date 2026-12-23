@@ -18,8 +18,15 @@ const limited = limit => rateLimit({
 router.post("/reminder", limited(8), async (req, res) => {
     const parsed = contactSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ success: false, message: "Check your contact details and reminder choice." });
-    await registerReminder(parsed.data);
-    res.json({ success: true });
+    try {
+        await registerReminder(parsed.data);
+        res.json({ success: true });
+    } catch (error) {
+        // Keep customer fields, SQL and driver messages out of application logs.
+        const code = /^ER_[A-Z0-9_]+$/.test(error.code) ? error.code : "unavailable";
+        console.error("Payment reminder registration failed.", code);
+        res.status(503).json({ success: false, message: "Reminder unavailable. You can still continue to payment." });
+    }
 });
 
 router.get("/reviews", async (_req, res) => {

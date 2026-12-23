@@ -90,14 +90,14 @@ const copy = {
     aadhaarHint: "Enter the 12-digit number only. No Aadhaar photo or document is required. Never share your Aadhaar OTP.",
     showAadhaar: "Show Aadhaar number",
     hideAadhaar: "Hide Aadhaar number",
-    submit: "Continue to secure payment",
+    submit: "Review your details",
     submitting: "Preparing secure checkout...",
     paymentFailed: "Payment could not be completed. No request has been created.",
     required: "Please complete the required fields and accept both the Privacy Policy and Terms of Service.",
     failed: "Unable to submit your request. Please try again.",
     success: "Your request has been submitted successfully.",
     ref: "Your request reference number",
-    note: "Your request is created after UTR submission. Processing starts only after payment verification.",
+    note: "Your request is created when Cashfree confirms your payment.",
     help: "Need help?",
     helpText: "For assistance, please contact our support team.",
     processTitle: "How PANKhojo works",
@@ -137,7 +137,7 @@ const copy = {
     state: "State",
     panPreviewDelivery: "After processing, we will send your PAN to your registered email address as a password-protected PDF. It will not be displayed on this website.",
     editDetails: "Edit details",
-    payNow: "Continue to secure payment",
+    payNow: "Pay securely with Cashfree",
     paymentProcessing: "Opening Cashfree checkout...",
     serviceFee: "Payment amount",
     feeNotice: "Pay securely through Cashfree. Your request is created only after Cashfree confirms the payment.",
@@ -170,14 +170,14 @@ const copy = {
     aadhaarHint: "केवल 12 अंकों का नंबर दर्ज करें। Aadhaar फोटो या दस्तावेज़ की जरूरत नहीं है। अपना Aadhaar OTP कभी साझा न करें।",
     showAadhaar: "Aadhaar नंबर दिखाएं",
     hideAadhaar: "Aadhaar नंबर छिपाएं",
-    submit: "सुरक्षित भुगतान के लिए आगे बढ़ें",
+    submit: "अपनी जानकारी जाँचें",
     submitting: "भुगतान तैयार हो रहा है...",
     paymentFailed: "भुगतान पूरा नहीं हुआ। कोई अनुरोध नहीं बनाया गया है।",
     required: "कृपया सभी जरूरी जानकारी भरें और गोपनीयता नीति तथा सेवा की शर्तें स्वीकार करें।",
     failed: "आपका अनुरोध सबमिट नहीं हो सका। कृपया दोबारा प्रयास करें।",
     success: "आपका अनुरोध सफलतापूर्वक सबमिट हो गया है।",
     ref: "आपका अनुरोध रेफरेंस नंबर",
-    note: "UTR सबमिट करने के बाद आपका अनुरोध बनेगा। प्रोसेसिंग भुगतान सत्यापन के बाद शुरू होगी।",
+    note: "Cashfree से भुगतान की पुष्टि होने पर आपका अनुरोध बनेगा।",
     help: "मदद चाहिए?",
     helpText: "सहायता के लिए हमारी सपोर्ट टीम से संपर्क करें।",
     processTitle: "PANKhojo कैसे काम करता है",
@@ -332,6 +332,8 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
   const [showAadhaar, setShowAadhaar] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [reminder, setReminder] = useState(false);
+  const [reminderFailed, setReminderFailed] = useState(false);
+  const reminderAttempt = useRef(0);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [legalDocument, setLegalDocument] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -369,7 +371,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
     setError("");
   };
 
-  const submit = async (e) => {
+  const submit = (e) => {
     e.preventDefault();
     setError("");
     setResult(null);
@@ -386,19 +388,19 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
       return;
     }
 
-    // Fetch the script during review, but only execute it when the customer pays.
+    // Reminder storage is optional. A slow or failed request must never hold up checkout.
+    const attempt = ++reminderAttempt.current;
+    setReminderFailed(false);
     if (reminder) {
-      setBusy(true);
-      try {
-        const response = await fetch(API + "/api/records/reminder", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fullName: form.fullName, phone: form.phone, email: form.email, reminder: true })
-        });
-        if (!response.ok) throw new Error();
-      } catch {
-        setError("We could not save the reminder. Try again or uncheck it to continue.");
-        return;
-      } finally { setBusy(false); }
+      fetch(API + "/api/records/reminder", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        credentials: "omit", keepalive: true,
+        body: JSON.stringify({ fullName: form.fullName, phone: form.phone, email: form.email, reminder: true })
+      }).then(async response => {
+        if (!response.ok || !(await response.json()).success) throw new Error("Reminder unavailable");
+      }).catch(() => {
+        if (attempt === reminderAttempt.current) setReminderFailed(true);
+      });
     }
     if (!localPreview) preload(cashfreeScript, { as: "script" });
     checkoutOrder.current = null;
@@ -911,6 +913,9 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                       <p className="text-sm font-semibold text-[#1D4A43]">{t.serviceFee}</p>
                       <p className="mt-1 text-xs leading-6 text-[#52716A]">{t.feeNotice} {t.emailNotice}</p>
                     </div>
+                    {reminderFailed && <p role="status" className="mt-4 text-sm leading-6 text-amber-800">
+                      {language === "hi" ? "ईमेल रिमाइंडर की पुष्टि नहीं हो सकी। आप Cashfree से भुगतान कर सकते हैं।" : "We couldn’t confirm the email reminder. You can still pay with Cashfree."}
+                    </p>}
                     <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
                       <button type="button" disabled={busy} onClick={() => { checkoutOrder.current = null; setStep("form"); setError(""); }} className="h-12 rounded-xl border border-[#D6E0E9] px-5 text-sm font-bold text-[#43566D]">{t.editDetails}</button>
                       <button type="button" onClick={startPayment} disabled={busy} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:opacity-60">{busy ? t.paymentProcessing : localPreview ? "Simulate successful payment" : t.payNow}<ArrowRight size={17} /></button>

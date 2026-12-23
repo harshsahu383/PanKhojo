@@ -120,3 +120,31 @@ test("in-memory downloads verify the password and never write an archive", async
     assert.deepEqual(wb.sheet(0).usedRange().value()[1].map(String), row);
     assert.deepEqual(await readFile(join(directory, "completed.xlsx")).catch(() => null), original);
 });
+
+test("reminder scheduling uses a fixed 24-hour SQL interval and keeps the original deadline", async t => {
+    const contact = { fullName: "Checkout Test", phone: "9000000000", email: "sample@example.test", reminder: true };
+    const send = () => fetch("http://127.0.0.1:" + server.address().port + "/api/records/reminder", {
+        method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(contact)
+    });
+    const writes = [];
+    t.mock.method(pool, "execute", async (sql, params) => { writes.push({sql, params}); });
+    for (let attempt = 0; attempt < 2; attempt++) assert.equal((await send()).status, 200);
+    assert.equal(writes.length, 2);
+    for (const {sql, params} of writes) {
+        assert.match(sql, /DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 24 HOUR\)/);
+        assert.match(sql, /ON DUPLICATE KEY UPDATE email=VALUES\(email\)$/);
+        assert.deepEqual(params, [contact.email, contact.fullName, contact.phone]);
+    }
+});
+
+test("a failed reminder reports its own error without disclosing contact or SQL data", async t => {
+    const contact = { fullName: "Checkout Test", phone: "9000000000", email: "sample@example.test", reminder: true };
+    const log = t.mock.method(console, "error", () => {});
+    t.mock.method(pool, "execute", async () => { throw Object.assign(new Error(contact.email), { code: "ER_DATA_TOO_LONG" }); });
+    const response = await fetch("http://127.0.0.1:" + server.address().port + "/api/records/reminder", {
+        method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(contact)
+    });
+    assert.equal(response.status, 503);
+    assert.ok(!(await response.text()).includes(contact.email));
+    assert.deepEqual(log.mock.calls[0].arguments, ["Payment reminder registration failed.", "ER_DATA_TOO_LONG"]);
+});

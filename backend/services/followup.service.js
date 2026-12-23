@@ -3,7 +3,7 @@ import { z } from "zod";
 import pool from "../config/db.js";
 import { digest } from "../utils/session.js";
 import { note } from "../utils/validation.js";
-import { reminderHours, preview } from "../config/records.js";
+import { preview } from "../config/records.js";
 import { refreshLeads, withLock } from "./records.service.js";
 import { sendTransactionalEmail } from "./email.service.js";
 import { checkoutUnpaid } from "../controllers/cashfree.controller.js";
@@ -17,11 +17,12 @@ export const contactSchema = z.object({
 }).strict();
 
 export async function registerReminder(contact) {
-    // Never restart the timer or send several emails when the form is retried.
+    // TiDB rejected the bound TIMESTAMPADD result for this DATETIME(3) column.
+    // Keep the original deadline and delivery state on repeated opt-ins.
     await pool.execute(`INSERT INTO checkout_reminders (email, full_name, phone, consented_at, due_at)
-        VALUES (?,?,?,UTC_TIMESTAMP(3),TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(3)))
-        ON DUPLICATE KEY UPDATE email=checkout_reminders.email`,
-        [contact.email, contact.fullName, contact.phone, Math.round(reminderHours * 3600)]);
+        VALUES (?, ?, ?, UTC_TIMESTAMP(3), DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 24 HOUR))
+        ON DUPLICATE KEY UPDATE email=VALUES(email)`,
+        [contact.email, contact.fullName, contact.phone]);
     refreshLeads();
 }
 
