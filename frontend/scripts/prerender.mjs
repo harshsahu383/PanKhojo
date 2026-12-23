@@ -140,6 +140,14 @@ if (admin) {
   headers = headers.replaceAll(" https://sdk.cashfree.com", "").replaceAll(" https://*.cashfree.com", "")
     .replace("frame-src", "frame-src 'none'")
     .replace("/*\n", "/*\n  X-Robots-Tag: noindex, nofollow\n  Cache-Control: no-store\n");
+} else {
+  // Cashfree v3 uses a top-level form POST for redirectTarget "_self".
+  // The SDK's script-src and connect-src permissions don't cover that navigation.
+  const checkout = "/pg/view/sessions/checkout";
+  const policy = "form-action 'self'";
+  if (!headers.includes(policy + ";")) throw new Error("Missing checkout form policy in _headers");
+  headers = headers.replace(policy + ";",
+    `${policy} https://api.cashfree.com${checkout} https://sandbox.cashfree.com${checkout};`);
 }
 await writeFile(headersFile, headers);
 
