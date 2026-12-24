@@ -265,7 +265,7 @@ const legalDocuments = {
       ["9. Liability", "Nothing in these terms excludes liability where exclusion is prohibited by law, including liability for fraud or wilful misconduct, or limits rights that cannot legally be waived. To the extent permitted by law, we are not responsible for delays caused by inaccurate customer information or unavailable external systems."],
       ["10. Complaints and disputes", "Please contact harshsahu1917@gmail.com so we can attempt to resolve your concern. Nothing in these terms prevents you from exercising rights available under applicable Indian law or approaching a competent authority or forum."],
       ["11. Governing law", "These terms are governed by the laws of India, subject to mandatory consumer protections and the jurisdiction of competent courts."],
-      ["12. Business contact", "Legal business name: PANKhojo. Postal code: 305001. Support email: harshsahu1917@gmail.com. Phone: 7725943124. Grievance contact: Harsh Sahu / Admin / harshsahu1917@gmail.com."]
+      ["12. Business contact", "Legal business name: PANKhojo. Postal code: 305001. Support email: harshsahu1917@gmail.com. Phone: 7597643124. Grievance contact: Harsh Sahu / Admin / harshsahu1917@gmail.com."]
     ],
     hi: [
       ["1. PANKhojo के बारे में", "PANKhojo एक स्वतंत्र निजी PAN खोज सेवा है। यह सरकारी वेबसाइट, सरकारी विभाग या PAN जारी करने वाली संस्था नहीं है।"],
@@ -279,7 +279,7 @@ const legalDocuments = {
       ["9. जिम्मेदारी", "इन शर्तों से कानून द्वारा सुरक्षित अधिकार समाप्त नहीं होते। धोखाधड़ी या जानबूझकर गलत आचरण जैसी जिम्मेदारियों को कानून के विरुद्ध सीमित नहीं किया जाता।"],
       ["10. शिकायत और विवाद", "अपनी शिकायत के समाधान के लिए harshsahu1917@gmail.com पर संपर्क करें। ये शर्तें भारतीय कानून के अंतर्गत आपके अधिकारों को सीमित नहीं करतीं।"],
       ["11. लागू कानून", "ये शर्तें भारत के कानूनों के अधीन होंगी और अनिवार्य उपभोक्ता अधिकार सुरक्षित रहेंगे।"],
-      ["12. व्यवसाय संपर्क", "कानूनी व्यवसाय नाम: PANKhojo. पिन कोड: 305001. सपोर्ट ईमेल: harshsahu1917@gmail.com. फोन: 7725943124. शिकायत संपर्क: Harsh Sahu / Admin / harshsahu1917@gmail.com."]
+      ["12. व्यवसाय संपर्क", "कानूनी व्यवसाय नाम: PANKhojo. पिन कोड: 305001. सपोर्ट ईमेल: harshsahu1917@gmail.com. फोन: 7597643124. शिकायत संपर्क: Harsh Sahu / Admin / harshsahu1917@gmail.com."]
     ]
   }
 };

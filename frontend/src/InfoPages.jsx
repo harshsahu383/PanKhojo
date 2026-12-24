@@ -9,7 +9,7 @@ import {
 
 const SITE = "https://pankhojo.in";
 const SUPPORT_EMAIL = "harshsahu1917@gmail.com";
-const SUPPORT_PHONE = "+917725943124";
+const SUPPORT_PHONE = "+917597643124";
 
 const pageMeta = {
   "/how-pankhojo-works": {

@@ -50,7 +50,7 @@ const documents = {
             ["11. Changes and governing law",
                 "We may update these terms when our service or legal requirements change. The applicable version will be displayed on this website. These terms are governed by the laws of India, subject to mandatory consumer protections and the jurisdiction of competent courts."],
             ["12. Contact details",
-                "Business name: PANKhojo. Postal code: 305001. Email: harshsahu1917@gmail.com. Phone: 7725943124. Grievance contact: Harsh Sahu / Admin."]
+                "Business name: PANKhojo. Postal code: 305001. Email: harshsahu1917@gmail.com. Phone: 7597643124. Grievance contact: Harsh Sahu / Admin."]
         ]
     }
 };
