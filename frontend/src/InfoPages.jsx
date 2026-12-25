@@ -1,5 +1,6 @@
 import { showRecords } from "./api.js";
 import CookiePreferences from "./components/CookiePreferences.jsx";
+import ProcessVideo from "./components/ProcessVideo.jsx";
 import { useEffect, useState } from "react";
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, BookOpen, CheckCircle2,
@@ -113,15 +114,16 @@ function SiteLayout({ children, current }) {
   </div>;
 }
 
-function PageHero({ eyebrow, title, intro, icon: Icon = FileText }) {
+function PageHero({ eyebrow, title, intro, icon: Icon = FileText, children }) {
   return <section className="relative overflow-hidden bg-white">
     <div className="absolute -right-32 -top-44 h-96 w-96 rounded-full bg-[#E6F3FF] blur-3xl" />
-    <div className="relative mx-auto max-w-7xl px-5 py-16 sm:px-8 sm:py-20 lg:px-10 lg:py-24">
+    <div className={`relative mx-auto max-w-7xl px-5 sm:px-8 lg:px-10 ${children ? "grid items-center gap-9 py-10 sm:py-16 lg:grid-cols-[.9fr_1.1fr] lg:gap-12" : "py-16 sm:py-20 lg:py-24"}`}>
       <div className="max-w-3xl">
         <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#D7ECE5] bg-[#F0FAF6] px-4 py-2 text-[10px] font-extrabold tracking-[.15em] text-[#167B68]"><Icon size={15} />{eyebrow}</div>
         <h1 className="font-display text-4xl font-extrabold leading-[1.12] tracking-[-.055em] text-[#142E4A] sm:text-5xl lg:text-[58px]">{title}</h1>
         <p className="mt-6 max-w-2xl text-base leading-8 text-slate-600">{intro}</p>
       </div>
+      {children}
     </div>
   </section>;
 }
@@ -146,7 +148,16 @@ export function HowItWorksPage() {
     ["Request review", "The request is reviewed to determine whether it can be handled through an available and lawful process. A request may be declined if eligibility or authority cannot be established.", UserRoundCheck],
     ["Receive an update", "Use the reference details provided to follow up. Processing time can vary and successful retrieval is not guaranteed.", Clock3]
   ];
-  return <SiteLayout current={path}><PageHero eyebrow="THE CUSTOMER JOURNEY" title="How PANKhojo works" intro="A step-by-step explanation for people who have forgotten or misplaced their own existing PAN number. Read the details and limitations before deciding whether to submit a request." icon={Fingerprint} /><main className="mx-auto max-w-7xl px-5 py-16 sm:px-8 lg:px-10"><div className="grid gap-5 sm:grid-cols-2">{steps.map(([title, desc, Icon], i) => <InfoCard key={title} icon={Icon} title={title} number={`0${i + 1}`}>{desc}</InfoCard>)}</div><div className="mt-12 grid gap-6 lg:grid-cols-2"><div className="rounded-3xl bg-[#143657] p-8 text-white"><ShieldCheck size={28} className="text-[#9AE2CC]" /><h2 className="mt-5 font-display text-xl font-extrabold">Important eligibility and safety notes</h2><ul className="mt-4 space-y-3 text-sm leading-7 text-blue-100/80"><li>• This service is intended for locating your own existing PAN.</li><li>• PANKhojo does not issue a new PAN or provide government services.</li><li>• Never share an Aadhaar OTP, password or account credentials.</li><li>• A result or completion time cannot be guaranteed.</li></ul></div><div className="rounded-3xl border border-slate-200 bg-white p-8"><h2 className="font-display text-xl font-extrabold">Check official options first</h2><p className="mt-3 text-sm leading-7 text-slate-600">You may be able to retrieve or verify your PAN through official Income Tax Department services. A private assistance service is optional and does not replace official channels.</p><a href="https://www.incometax.gov.in/" target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-2 text-sm font-extrabold text-[#16866D]">Visit the Income Tax Department <ArrowUpRight size={15} /></a></div></div></main><CTA /></SiteLayout>;
+  return <SiteLayout current={path}>
+    <PageHero
+      eyebrow="THE CUSTOMER JOURNEY"
+      title="How PANKhojo works"
+      intro="Watch a sample request from the first form to payment and the email update. Read the steps and service limitations below before you decide whether to submit your own request."
+      icon={Fingerprint}
+    >
+      <ProcessVideo />
+    </PageHero>
+    <main className="mx-auto max-w-7xl px-5 py-16 sm:px-8 lg:px-10"><div className="grid gap-5 sm:grid-cols-2">{steps.map(([title, desc, Icon], i) => <InfoCard key={title} icon={Icon} title={title} number={`0${i + 1}`}>{desc}</InfoCard>)}</div><div className="mt-12 grid gap-6 lg:grid-cols-2"><div className="rounded-3xl bg-[#143657] p-8 text-white"><ShieldCheck size={28} className="text-[#9AE2CC]" /><h2 className="mt-5 font-display text-xl font-extrabold">Important eligibility and safety notes</h2><ul className="mt-4 space-y-3 text-sm leading-7 text-blue-100/80"><li>• This service is intended for locating your own existing PAN.</li><li>• PANKhojo does not issue a new PAN or provide government services.</li><li>• Never share an Aadhaar OTP, password or account credentials.</li><li>• A result or completion time cannot be guaranteed.</li></ul></div><div className="rounded-3xl border border-slate-200 bg-white p-8"><h2 className="font-display text-xl font-extrabold">Check official options first</h2><p className="mt-3 text-sm leading-7 text-slate-600">You may be able to retrieve or verify your PAN through official Income Tax Department services. A private assistance service is optional and does not replace official channels.</p><a href="https://www.incometax.gov.in/" target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-2 text-sm font-extrabold text-[#16866D]">Visit the Income Tax Department <ArrowUpRight size={15} /></a></div></div></main><CTA /></SiteLayout>;
 }
 
 export function PanGuidePage() {

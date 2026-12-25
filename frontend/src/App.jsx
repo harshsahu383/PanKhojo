@@ -341,7 +341,6 @@ function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [activeFaq, setActiveFaq] = useState(0);
   const [showRequestPreview, setShowRequestPreview] = useState(false);
-  const [requestPrefill, setRequestPrefill] = useState(null);
   const [showTracking, setShowTracking] = useState(false);
   const [showPaymentTracking, setShowPaymentTracking] = useState(false);
 
@@ -355,7 +354,7 @@ function App() {
   const t = translations[language];
 
   if (showRequestPreview) {
-    return <RequestPreview language={language} initialValues={requestPrefill} onBack={() => { setShowRequestPreview(false); setRequestPrefill(null); }} />;
+    return <RequestPreview language={language} onBack={() => setShowRequestPreview(false)} />;
   }
   if (showTracking) {
     return <TrackRequest language={language} onBack={() => { setShowTracking(false); window.history.replaceState({}, "", window.location.pathname); }} />;
@@ -480,25 +479,29 @@ function App() {
           id="home"
           className="scroll-mt-24 border-b border-[#E9EDF2] bg-white"
         >
-          <div className="mx-auto grid max-w-7xl items-center gap-16 px-5 py-20 sm:px-8 md:py-28 lg:grid-cols-[1.05fr_.95fr] lg:px-10">
+          <div className="mx-auto grid max-w-7xl items-center gap-6 px-5 py-8 sm:px-8 sm:py-14 lg:grid-cols-2 lg:gap-x-12 lg:gap-y-7 lg:px-10 lg:py-20">
 
-            <div>
-              <div className="mb-8 inline-flex items-center gap-2.5 rounded-md bg-[#EAF6F3] px-3.5 py-2">
+            <div className="lg:self-end">
+              <div className="mb-5 inline-flex items-center gap-2.5 rounded-md bg-[#EAF6F3] px-3.5 py-2 lg:mb-8">
                 <span className="h-2 w-2 rounded-full bg-[#52749A]" />
                 <span className="text-[10px] font-extrabold tracking-[0.15em] text-[#167A6A] sm:text-[11px]">
                   {t.eyebrow}
                 </span>
               </div>
 
-              <h1 className="max-w-2xl font-display text-[39px] font-extrabold leading-[1.16] tracking-[-0.045em] text-[#172438] sm:text-5xl lg:text-[58px]">
+              <h1 className="max-w-2xl text-balance font-display text-[34px] font-extrabold leading-[1.16] tracking-[-0.045em] text-[#172438] sm:text-5xl xl:text-[54px]">
                 {t.title}
               </h1>
+            </div>
 
-              <p className="mt-7 max-w-xl text-[16px] leading-8 text-slate-500">
+            <HeroVisual language={language} trust={t.trust} />
+
+            <div className="lg:self-start">
+              <p className="max-w-xl text-[15px] leading-7 text-slate-500 sm:text-base sm:leading-8">
                 {t.subtitle}
               </p>
 
-              <div className="mt-9 flex flex-col gap-3 sm:flex-row">
+              <div className="mt-6 flex flex-col gap-3 sm:flex-row lg:mt-9">
                 <button
                   type="button"
                   onClick={() => setShowRequestPreview(true)}
@@ -523,7 +526,6 @@ function App() {
               </div>
             </div>
 
-            <HeroVisual onStartRequest={() => { setRequestPrefill(null); setShowRequestPreview(true); }} />
           </div>
         </section>
 
