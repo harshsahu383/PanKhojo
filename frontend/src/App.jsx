@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from "react";
+import { SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_TEL } from "./support.js";
 import CookiePreferences from "./components/CookiePreferences.jsx";
 import { useLanguage } from "./cookies.js";
 import { showRecords } from "./api.js";
@@ -788,23 +789,23 @@ function App() {
 
             <div className="mx-auto mt-8 grid max-w-2xl gap-3 sm:grid-cols-2">
               <a
-                href="tel:+917597643124"
+                href={SUPPORT_TEL}
                 className="inline-flex items-center justify-center gap-3 rounded-xl bg-[#17365D] px-6 py-4 text-sm font-bold text-white transition hover:bg-[#244C79]"
               >
                 <Headset size={18} />
                 <span className="text-left">
                   <span className="block">{t.supportPhoneLabel}</span>
-                  <span className="mt-0.5 block text-xs font-medium text-blue-100">7597643124</span>
+                  <span className="mt-0.5 block text-xs font-medium text-blue-100">{SUPPORT_PHONE}</span>
                 </span>
               </a>
               <a
-                href="mailto:harshsahu1917@gmail.com"
+                href={`mailto:${SUPPORT_EMAIL}`}
                 className="inline-flex items-center justify-center gap-3 rounded-xl border border-[#DCE5EE] bg-[#FAFBFD] px-6 py-4 text-sm font-bold text-[#17365D] transition hover:bg-[#F0F5F8]"
               >
                 <Mail size={18} />
                 <span className="text-left">
                   <span className="block">{t.supportEmailLabel}</span>
-                  <span className="mt-0.5 block break-all text-xs font-medium text-slate-500">harshsahu1917@gmail.com</span>
+                  <span className="mt-0.5 block break-all text-xs font-medium text-slate-500">{SUPPORT_EMAIL}</span>
                 </span>
               </a>
             </div>
@@ -878,18 +879,18 @@ function App() {
               </div>
 
               <a
-                href="tel:+917597643124"
+                href={SUPPORT_TEL}
                 className="mt-4 flex items-center gap-3 text-sm text-slate-400 transition hover:text-white"
               >
                 <Headset size={16} />
-                <span>7597643124</span>
+                <span>{SUPPORT_PHONE}</span>
               </a>
               <a
-                href="mailto:harshsahu1917@gmail.com"
+                href={`mailto:${SUPPORT_EMAIL}`}
                 className="mt-3 flex items-start gap-3 break-all text-sm text-slate-400 transition hover:text-white"
               >
                 <Mail size={16} className="mt-0.5 shrink-0" />
-                <span>harshsahu1917@gmail.com</span>
+                <span>{SUPPORT_EMAIL}</span>
               </a>
             </div>
           </div>
