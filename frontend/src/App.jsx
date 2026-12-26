@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_TEL } from "./support.js";
 import CookiePreferences from "./components/CookiePreferences.jsx";
+import { viewPage } from "./analytics.js";
 import { useLanguage } from "./cookies.js";
 import { showRecords } from "./api.js";
 import { HappyCustomers } from "./components/CustomerFeedback.jsx";
@@ -352,16 +353,21 @@ function App() {
     if (params.get("payment") === "1") setShowPaymentTracking(true);
   }, []);
 
+  useEffect(() => {
+    if (!showRequestPreview && showTracking) viewPage("/track-request");
+    else if (!showRequestPreview && showPaymentTracking) viewPage("/track-payment");
+  }, [showRequestPreview, showTracking, showPaymentTracking]);
+
   const t = translations[language];
 
   if (showRequestPreview) {
-    return <RequestPreview language={language} onBack={() => setShowRequestPreview(false)} />;
+    return <><RequestPreview language={language} onBack={() => { setShowRequestPreview(false); viewPage("/"); }} /><CookiePreferences standalone language={language} /></>;
   }
   if (showTracking) {
-    return <TrackRequest language={language} onBack={() => { setShowTracking(false); window.history.replaceState({}, "", window.location.pathname); }} />;
+    return <><TrackRequest language={language} onBack={() => { setShowTracking(false); window.history.replaceState({}, "", window.location.pathname); viewPage("/"); }} /><CookiePreferences standalone language={language} /></>;
   }
   if (showPaymentTracking) {
-    return <TrackPayment onBack={() => { setShowPaymentTracking(false); window.history.replaceState({}, "", window.location.pathname); }} />;
+    return <><TrackPayment onBack={() => { setShowPaymentTracking(false); window.history.replaceState({}, "", window.location.pathname); viewPage("/"); }} /><CookiePreferences standalone language={language} /></>;
   }
   const navLinks = ["/", "/how-pankhojo-works", "/pan-number-guide", "/about-us"];
 
@@ -397,6 +403,7 @@ function App() {
 
           <div className="hidden items-center gap-3 lg:flex">
             <button
+              data-action={language === "en" ? "language_hi" : "language_en"}
               onClick={() =>
                 setLanguage(language === "en" ? "hi" : "en")
               }
@@ -407,12 +414,12 @@ function App() {
             </button>
 
             <button
-              onClick={() => setShowTracking(true)}
+              data-action="track_request" onClick={() => setShowTracking(true)}
               className="rounded-lg border border-[#DCE5EE] px-4 py-2.5 text-sm font-bold text-[#17365D] transition hover:bg-slate-50"
             >
               Track Request
             </button>
-            <button onClick={() => setShowPaymentTracking(true)} className="rounded-lg border border-[#DCE5EE] px-4 py-2.5 text-sm font-bold text-[#176B5A] transition hover:bg-slate-50">Track Payment</button>
+            <button data-action="track_payment" onClick={() => setShowPaymentTracking(true)} className="rounded-lg border border-[#DCE5EE] px-4 py-2.5 text-sm font-bold text-[#176B5A] transition hover:bg-slate-50">Track Payment</button>
             <a
               href="/contact-us"
               className="flex items-center gap-2 rounded-lg border border-[#DCE5EE] px-4 py-3 text-sm font-bold text-[#17365D] transition hover:bg-slate-50"
@@ -423,6 +430,7 @@ function App() {
 
           <div className="flex items-center gap-2 lg:hidden">
             <button
+              data-action={language === "en" ? "language_hi" : "language_en"}
               onClick={() =>
                 setLanguage(language === "en" ? "hi" : "en")
               }
@@ -432,7 +440,7 @@ function App() {
             </button>
 
             <button
-              onClick={() => setMobileOpen(!mobileOpen)}
+              data-action="toggle_navigation" onClick={() => setMobileOpen(!mobileOpen)}
               className="rounded-lg p-2.5 transition hover:bg-slate-100"
               aria-label="Toggle navigation"
               aria-expanded={mobileOpen}
@@ -455,12 +463,12 @@ function App() {
               </a>
             ))}
             <button
-              onClick={() => { closeMenu(); setShowTracking(true); }}
+              data-action="track_request" onClick={() => { closeMenu(); setShowTracking(true); }}
               className="mt-2 block w-full rounded-lg border border-[#DCE5EE] px-4 py-3 text-center text-sm font-bold text-[#17365D]"
             >
               Track Request
             </button>
-            <button onClick={() => { closeMenu(); setShowPaymentTracking(true); }} className="mt-2 block w-full rounded-lg border border-[#DCE5EE] px-4 py-3 text-center text-sm font-bold text-[#176B5A]">Track Payment</button>
+            <button data-action="track_payment" onClick={() => { closeMenu(); setShowPaymentTracking(true); }} className="mt-2 block w-full rounded-lg border border-[#DCE5EE] px-4 py-3 text-center text-sm font-bold text-[#176B5A]">Track Payment</button>
             <a
               href="/contact-us"
               onClick={closeMenu}
@@ -505,7 +513,7 @@ function App() {
               <div className="mt-6 flex flex-col gap-3 sm:flex-row lg:mt-9">
                 <button
                   type="button"
-                  onClick={() => setShowRequestPreview(true)}
+                  data-action="start_request" onClick={() => setShowRequestPreview(true)}
                   className="inline-flex items-center justify-center gap-3 rounded-lg bg-[#17365D] px-7 py-4 text-sm font-bold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#244C79] hover:shadow-lg"
                 >
                   {t.primary}
@@ -600,7 +608,7 @@ function App() {
             <div className="mt-7 shrink-0 lg:mt-0">
               <button
                 type="button"
-                onClick={() => setShowRequestPreview(true)}
+                data-action="start_request" onClick={() => setShowRequestPreview(true)}
                 className="inline-flex w-full items-center justify-center gap-3 rounded-lg bg-[#17365D] px-7 py-4 text-sm font-bold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#244C79] hover:shadow-lg sm:w-auto"
               >
                 {t.startRequest}
@@ -739,6 +747,7 @@ function App() {
                         setActiveFaq(isOpen ? -1 : index)
                       }
                       className="flex w-full items-center justify-between gap-5 py-6 text-left"
+                      data-action={`faq_${index + 1}_${isOpen ? "close" : "open"}`}
                       aria-expanded={isOpen}
                     >
                       <span className="font-display text-[15px] font-bold leading-6 text-[#172438] sm:text-base">

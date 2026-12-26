@@ -2,6 +2,8 @@ import { useState } from "react";
 import { ArrowLeft, Search, ShieldCheck, Clock3, CheckCircle2, Circle, RefreshCw, Fingerprint } from "lucide-react";
 
 import { API } from "./api.js";
+import { track } from "./analytics.js";
+
 const labels = {
   en: {
     back: "Back to home", title: "Track your request", intro: "Enter the request reference from your PANKhojo email and the email address registered with your request.",
@@ -40,8 +42,9 @@ export default function TrackRequest({ language = "en", onBack }) {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || t.notFound);
+      track("form_submit", { form_name: "request_tracking" });
       setTracking(data.tracking);
-    } catch (err) { setError(err.message || t.notFound); }
+    } catch (err) { track("form_error", { form_name: "request_tracking" }); setError(err.message || t.notFound); }
     finally { setBusy(false); }
   };
 
@@ -51,10 +54,10 @@ export default function TrackRequest({ language = "en", onBack }) {
   const activeIndex = tracking?.status === "pending" ? 0 : tracking?.status === "processing" ? 1 : tracking?.status === "completed" ? 2 : -1;
 
   return <main className="min-h-screen bg-[#F3F6F9] text-[#17283D]">
-    <header className="border-b border-[#E7ECF1] bg-white"><div className="mx-auto flex h-[76px] max-w-6xl items-center justify-between px-5 sm:px-8"><button onClick={onBack} className="flex items-center gap-2 font-semibold text-[#52667D]"><ArrowLeft size={17} />{t.back}</button><strong className="text-xl text-[#17365D]">PAN<span className="text-[#16A68A]">Khojo</span></strong></div></header>
+    <header className="border-b border-[#E7ECF1] bg-white"><div className="mx-auto flex h-[76px] max-w-6xl items-center justify-between px-5 sm:px-8"><button data-action="back_home" onClick={onBack} className="flex items-center gap-2 font-semibold text-[#52667D]"><ArrowLeft size={17} />{t.back}</button><strong className="text-xl text-[#17365D]">PAN<span className="text-[#16A68A]">Khojo</span></strong></div></header>
     <section className="mx-auto max-w-3xl px-4 py-10 sm:px-8 sm:py-14">
       <div className="mb-8 text-center"><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#E7F4F1] text-[#138B76]"><Search size={25} /></span><p className="mt-5 text-[10px] font-extrabold uppercase tracking-[.18em] text-[#159B83]">PANKHOJO REQUEST TRACKING</p><h1 className="mt-2 text-3xl font-extrabold tracking-tight text-[#17365D]">{t.title}</h1><p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-[#69798D]">{t.intro}</p></div>
-      <form onSubmit={submit} className="rounded-2xl border border-[#E4EAF0] bg-white p-5 shadow-[0_14px_40px_rgba(24,48,76,.055)] sm:p-8">
+      <form data-form="request_tracking" onSubmit={submit} className="rounded-2xl border border-[#E4EAF0] bg-white p-5 shadow-[0_14px_40px_rgba(24,48,76,.055)] sm:p-8">
         <label className="mb-5 block text-sm font-semibold text-[#24364B]">{t.reference}<input required value={requestNumber} onChange={e => setRequestNumber(e.target.value)} placeholder="PK-XXXXXXXX" autoComplete="off" className="mt-2 h-12 w-full rounded-xl border border-[#DFE6EE] px-4 font-normal outline-none focus:border-[#159B83]" /></label>
         <label className="mb-6 block text-sm font-semibold text-[#24364B]">{t.email}<input required type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="mt-2 h-12 w-full rounded-xl border border-[#DFE6EE] px-4 font-normal outline-none focus:border-[#159B83]" /></label>
         <button disabled={busy} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white transition hover:bg-[#244C79] disabled:opacity-60"><Search size={17} />{busy ? t.loading : t.submit}</button>
@@ -68,7 +71,7 @@ export default function TrackRequest({ language = "en", onBack }) {
         {tracking.paymentStatus === "verified" && <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4"><p className="text-sm font-bold text-emerald-900">Payment verified</p><p className="mt-1 text-xs leading-5 text-emerald-800">Your request is ready for processing.</p></div>}
         <h3 className="mt-7 font-bold text-[#17365D]">{t.timeline}</h3>
         {(isRejected || isCancelled) ? <><div className={`mt-4 flex items-center gap-3 rounded-xl p-4 text-sm font-semibold ${isRejected ? "bg-rose-50 text-rose-800" : "bg-slate-100 text-slate-700"}`}><Circle size={18} />{isRejected ? t.rejected : t.cancelled}</div>{tracking.customerMessage && <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-amber-800">{t.customerReason}</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-amber-950">{tracking.customerMessage}</p></div>}<a href="/refund-policy" className="mt-4 inline-flex text-sm font-bold text-[#176C5D] underline underline-offset-4">{t.refundPolicy}</a></> : <div className="mt-5 grid gap-3 sm:grid-cols-3">{t.steps.map((step, index) => { const reached = index <= activeIndex; const event = history.find(item => item.status === (index === 0 ? "pending" : index === 1 ? "processing" : "completed")); return <div key={step} className={`rounded-xl border p-4 ${reached ? "border-[#B9DED4] bg-[#F3FAF7]" : "border-slate-200 bg-slate-50"}`}><div className={`mb-3 flex h-8 w-8 items-center justify-center rounded-full ${reached ? "bg-[#D9F0E9] text-[#137B69]" : "bg-white text-slate-400"}`}>{reached ? <CheckCircle2 size={18} /> : <Clock3 size={18} />}</div><p className={`text-sm font-bold ${reached ? "text-[#176C5D]" : "text-slate-400"}`}>{step}</p><p className="mt-1 text-xs text-slate-500">{event ? dateLabel(event.changed_at) : index === 0 ? dateLabel(tracking.createdAt) : "—"}</p></div> })}</div>}
-        <button type="button" onClick={() => { setTracking(null); setRequestNumber(""); setEmail(""); setError(""); }} className="mt-6 flex items-center gap-2 text-sm font-bold text-[#176C5D]"><RefreshCw size={15} />{t.retry}</button>
+        <button type="button" data-action="track_another" onClick={() => { setTracking(null); setRequestNumber(""); setEmail(""); setError(""); }} className="mt-6 flex items-center gap-2 text-sm font-bold text-[#176C5D]"><RefreshCw size={15} />{t.retry}</button>
       </section>}
       <p className="mt-6 text-center text-xs leading-5 text-slate-400"><Fingerprint size={14} className="mr-1 inline" />PANKhojo is an independent private PAN-finding service.</p>
     </section>

@@ -1,3 +1,4 @@
+import { track } from "../analytics.js";
 import { useEffect, useState } from "react";
 import { CheckCircle2, MessageCircleHeart } from "lucide-react";
 import { API } from "../api.js";
@@ -56,7 +57,7 @@ export function HappyCustomers({ language }) {
                 </figure>)}
             </div>
             {stories.length > 3 && <div className="mt-10 text-center">
-                <button onClick={() => setExpanded(!expanded)} aria-expanded={expanded} className="rounded-full border border-teal-700 px-6 py-3 text-sm font-bold text-teal-800 hover:bg-white">
+                <button data-action={expanded ? "reviews_less" : "reviews_more"} onClick={() => setExpanded(!expanded)} aria-expanded={expanded} className="rounded-full border border-teal-700 px-6 py-3 text-sm font-bold text-teal-800 hover:bg-white">
                     {expanded ? (hi ? "कम दिखाएँ" : "Show fewer stories") : (hi ? "और पढ़ें" : "Read more stories")}
                 </button>
             </div>}
@@ -82,8 +83,9 @@ export function FeedbackForm() {
             const result = await response.json();
             if (!response.ok) throw new Error(result.message);
             window.history.replaceState({}, "", "/feedback");
+            track("form_submit", { form_name: "feedback" });
             setSent(true);
-        } catch (err) { setError(err.message || "Please try again."); }
+        } catch (err) { track("form_error", { form_name: "feedback" }); setError(err.message || "Please try again."); }
         finally { setBusy(false); }
     }
     const field = "mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-base font-normal";
@@ -92,7 +94,7 @@ export function FeedbackForm() {
             <a href="/" className="text-xl font-extrabold">PAN<span className="text-teal-700">Khojo</span></a>
             {sent ? <div role="status" className="mt-9"><CheckCircle2 className="text-teal-700" size={40} /><h1 className="my-5 text-3xl font-bold">Thank you for your feedback.</h1><a href="/" className="underline">Back to PANKhojo</a></div>
             : !/^[A-Za-z0-9_-]{43}$/.test(token) ? <p className="mt-6">Open the private feedback link from your completion email.</p>
-            : <form onSubmit={send} className="mt-8 space-y-5">
+            : <form data-form="feedback" onSubmit={send} className="mt-8 space-y-5">
                 <h1 className="text-3xl font-extrabold">How was your experience?</h1>
                 <p className="text-sm leading-6 text-slate-600">Please leave out PAN, Aadhaar, payment references and contact details.</p>
                 <label className="block text-sm font-bold">Display name<input name="name" required maxLength={60} placeholder="First name or initials" className={field} /></label>

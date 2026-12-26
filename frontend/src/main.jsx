@@ -3,6 +3,8 @@ import { createRoot, hydrateRoot } from "react-dom/client";
 import "./index.css";
 import { FeedbackForm } from "./components/CustomerFeedback.jsx";
 import { localPreview } from "./api.js";
+import { initAnalytics } from "./analytics.js";
+import CookiePreferences from "./components/CookiePreferences.jsx";
 import App from "./App.jsx";
 import AdminDashboard from "./AdminDashboard.jsx";
 import CashfreeReturn from "./CashfreeReturn.jsx";
@@ -46,9 +48,11 @@ else if (pages[path]) Root = pages[path];
 else if (path !== "/") Root = NotFoundPage;
 
 const prerenderedPaths = new Set(["/", ...Object.keys(pages)]);
+if (Root !== AdminDashboard) initAnalytics(path);
 const appTree = <StrictMode>
     {localPreview && <div className="bg-amber-100 px-4 py-2 text-center text-xs font-bold text-amber-950">Local preview · Use fictional details only · Payments and email are simulated</div>}
     <Root />
+    {(Root === FeedbackForm || Root === CashfreeReturn) && <CookiePreferences standalone />}
 </StrictMode>;
 
 if (import.meta.env.PROD && prerenderedPaths.has(path) && !path.startsWith("/admin") && !isAdminApp) {

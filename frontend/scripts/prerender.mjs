@@ -141,6 +141,12 @@ if (admin) {
     .replace("frame-src", "frame-src 'none'")
     .replace("/*\n", "/*\n  X-Robots-Tag: noindex, nofollow\n  Cache-Control: no-store\n");
 } else {
+  // Only the customer deployment loads the consent-gated Google tag.
+  const tag = " https://www.googletagmanager.com";
+  const analytics = tag + " https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com";
+  headers = headers.replace("script-src 'self'", "script-src 'self'" + tag)
+    .replace("connect-src 'self'", "connect-src 'self'" + analytics)
+    .replace("img-src 'self'", "img-src 'self'" + analytics);
   // Cashfree v3 uses a top-level form POST for redirectTarget "_self".
   // The SDK's script-src and connect-src permissions don't cover that navigation.
   const checkout = "/pg/view/sessions/checkout";

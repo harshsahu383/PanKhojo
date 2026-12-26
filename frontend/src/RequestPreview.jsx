@@ -9,6 +9,7 @@ import {
   ShieldCheck, UserRound, X, CalendarDays, MapPin, ChevronDown
 } from "lucide-react";
 
+import { beginCheckout, purchase, track, viewPage } from "./analytics.js";
 import { API, localPreview, showRecords } from "./api.js";
 
 // QR image paths are served by the backend. Absolute HTTPS URLs and image data URLs
@@ -312,7 +313,7 @@ function Field({ name, label, placeholder, value, onChange, type = "text", icon:
         {showToggle && (
           <button
             type="button"
-            onClick={onToggle}
+            data-action="toggle_visibility" onClick={onToggle}
             aria-label={visible ? hideLabel : toggleLabel}
             aria-pressed={visible}
             className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#718196] transition hover:bg-[#F1F5F8] hover:text-[#17365D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#159B83]"
@@ -344,6 +345,9 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
   const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [error, setError] = useState("");
   const [step, setStep] = useState("form");
+  useEffect(() => {
+    viewPage(step === "form" ? "/request" : "/request/" + step);
+  }, [step]);
   const [secondsLeft, setSecondsLeft] = useState(5 * 60);
   const [qrImageFailed, setQrImageFailed] = useState(false);
   const [statusCheck, setStatusCheck] = useState(null);
@@ -385,10 +389,12 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
       !privacyAccepted ||
       !termsAccepted
     ) {
+      track("form_validation_error", { form_name: "request" });
       setError(t.required);
       return;
     }
 
+    track("form_submit", { form_name: "request" });
     // Reminder storage is optional. A slow or failed request must never hold up checkout.
     const attempt = ++reminderAttempt.current;
     setReminderFailed(false);
@@ -427,10 +433,12 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
   const startPayment = async () => {
     if (checkoutBusy.current) return;
     checkoutBusy.current = true;
+    track("payment_click");
     setError(""); setBusy(true);
     try {
       if (localPreview) {
         const order = await getCheckoutOrder();
+        beginCheckout(order.amount);
         const result = await fetch(API + "/api/records/preview/pay", {
           method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ reference: order.paymentReference })
@@ -442,9 +450,10 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
       const [Cashfree, data] = await Promise.all([loadCashfreeSdk(), getCheckoutOrder()]);
       if (!Cashfree) throw new Error("Unable to load secure payment checkout. Please try again.");
       const cashfree = Cashfree({ mode: data.environment === "production" ? "production" : "sandbox" });
+      if (data.environment === "production" || import.meta.env.DEV) beginCheckout(data.amount);
       const checkoutResult = await cashfree.checkout({ paymentSessionId: data.paymentSessionId, redirectTarget: "_self" });
       if (checkoutResult?.error) throw new Error(checkoutResult.error.message || "Unable to open Cashfree checkout.");
-    } catch (err) { setError(err.message || t.failed); }
+    } catch (err) { track("checkout_error"); setError(err.message || t.failed); }
     finally { checkoutBusy.current = false; setBusy(false); }
   };
 
@@ -483,8 +492,9 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
         paymentReference: data.paymentReference || paymentDetails.paymentReference
       });
       setAutoChecking(true);
+      track("manual_payment_submitted");
       setStep("complete");
-    } catch (err) { setError(err.message || t.failed); }
+    } catch (err) { track("checkout_error"); setError(err.message || t.failed); }
     finally { setBusy(false); }
   };
 
@@ -515,6 +525,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Unable to check payment status.");
       setStatusCheck(data);
+      if (data.status === "verified") void purchase(paymentDetails.paymentReference, paymentDetails.amount);
       if (data.status === "verified" || data.status === "rejected") setAutoChecking(false);
     } catch (err) {
       if (!silent) setError(err.message || "Unable to check payment status.");
@@ -550,7 +561,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
           <header className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4EAF0] bg-white px-4 py-4 shadow-sm sm:px-6">
             <strong className="text-xl text-[#17365D]">PAN<span className="text-[#16A68A]">Khojo</span></strong>
             {step === "payment" ? (
-              <button type="button" onClick={() => { setStep("review"); setError(""); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#D6E0E9] px-3 py-2 text-sm font-semibold text-[#43566D]">
+              <button type="button" data-action="return_review" onClick={() => { setStep("review"); setError(""); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#D6E0E9] px-3 py-2 text-sm font-semibold text-[#43566D]">
                 <ArrowLeft size={16} /> Back to review
               </button>
             ) : (
@@ -589,7 +600,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                       )}
                     </div>
                     <p className="mt-4 break-all text-sm font-bold text-[#17365D]">{paymentDetails.upiId}</p>
-                    <button type="button" onClick={() => copyPaymentValue(paymentDetails.upiId, "upi")} className="mt-2 inline-flex min-h-10 items-center justify-center rounded-lg border border-[#D8E2EA] bg-white px-4 py-2 text-xs font-bold text-[#43566D]">
+                    <button type="button" data-action="copy_payment_address" onClick={() => copyPaymentValue(paymentDetails.upiId, "upi")} className="mt-2 inline-flex min-h-10 items-center justify-center rounded-lg border border-[#D8E2EA] bg-white px-4 py-2 text-xs font-bold text-[#43566D]">
                       <Copy size={14} className="mr-2" />{copied === "upi" ? "Copied" : "Copy UPI ID"}
                     </button>
                   </div>
@@ -600,7 +611,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                     <p className="text-[10px] font-bold uppercase tracking-wider text-[#718198]">Payment reference</p>
                     <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                       <p className="min-w-0 break-all text-sm font-extrabold text-[#17365D]">{paymentDetails.paymentReference}</p>
-                      <button type="button" onClick={() => copyPaymentValue(paymentDetails.paymentReference, "reference")} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#D8E2EA] bg-white px-3 py-2 text-xs font-bold text-[#43566D]">
+                      <button type="button" data-action="copy_reference" onClick={() => copyPaymentValue(paymentDetails.paymentReference, "reference")} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#D8E2EA] bg-white px-3 py-2 text-xs font-bold text-[#43566D]">
                         <Copy size={13} />{copied === "reference" ? "Copied" : "Copy"}
                       </button>
                     </div>
@@ -616,7 +627,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                     <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-800">
                       <p className="font-bold">Checkout expired and has been cancelled.</p>
                       <p className="mt-1 text-xs">If you transferred money just before expiry, do not pay again. Contact support and share your payment reference so the transfer can be checked.</p>
-                      <button type="button" onClick={() => { setStep("review"); setPaymentDetails(null); setUtr(""); setPaymentConfirmed(false); setStatusCheck(null); setError(""); }} className="mt-4 h-11 w-full rounded-xl bg-[#17365D] px-4 text-sm font-bold text-white">Return to review</button>
+                      <button type="button" data-action="return_review" onClick={() => { setStep("review"); setPaymentDetails(null); setUtr(""); setPaymentConfirmed(false); setStatusCheck(null); setError(""); }} className="mt-4 h-11 w-full rounded-xl bg-[#17365D] px-4 text-sm font-bold text-white">Return to review</button>
                     </div>
                   ) : <>
                     <h2 className="text-lg font-extrabold text-[#17365D]">How to complete payment</h2>
@@ -635,7 +646,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                         <input type="checkbox" checked={paymentConfirmed} onChange={(e) => setPaymentConfirmed(e.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-[#159B83]" />
                         <span>I confirm that I have completed the UPI payment and entered the correct UTR for this transaction.</span>
                       </label>
-                      <button type="button" onClick={submitPaymentReference} disabled={busy || utr.trim().length < 8 || !paymentConfirmed} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                      <button type="button" data-action="submit_payment_reference" onClick={submitPaymentReference} disabled={busy || utr.trim().length < 8 || !paymentConfirmed} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
                         {busy ? "Submitting..." : "Submit UTR and create request"} <ArrowRight size={17} />
                       </button>
                     </div>
@@ -678,7 +689,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
               </div>
 
               <p className="mt-4 text-center text-xs text-[#718198]">Confirmation email: {form.email}</p>
-              <button type="button" onClick={() => onBack?.()} className="mt-6 h-12 w-full rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white">Back to PANKhojo</button>
+              <button type="button" data-action="back_home" onClick={() => onBack?.()} className="mt-6 h-12 w-full rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white">Back to PANKhojo</button>
               {autoChecking && <p className="mt-3 text-center text-[11px] text-[#718198]">Payment status refreshes automatically while this page is open.</p>}
             </section>
           )}
@@ -691,7 +702,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
     <main className="pankhojo-request-page min-h-screen bg-[#F3F6F9] text-[#17283D]">
       <header className="border-b border-[#E7ECF1] bg-white">
         <div className="mx-auto flex h-[76px] max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:px-12">
-          <button onClick={onBack} disabled={busy} className="flex items-center gap-2 font-semibold text-[#52667D]">
+          <button data-action="back_home" onClick={onBack} disabled={busy} className="flex items-center gap-2 font-semibold text-[#52667D]">
             <ArrowLeft size={17} />{t.back}
           </button>
           <strong className="text-xl text-[#17365D]">
@@ -764,7 +775,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
               </div>
             </div>
 
-            <form onSubmit={submit} className="overflow-hidden rounded-[20px] border border-[#E4EAF0] bg-white shadow-[0_14px_40px_rgba(24,48,76,.055)]">
+            <form data-form="request" onSubmit={submit} className="overflow-hidden rounded-[20px] border border-[#E4EAF0] bg-white shadow-[0_14px_40px_rgba(24,48,76,.055)]">
               <div className="border-b border-[#EDF1F5] px-5 py-5 sm:px-8">
                 <div className="flex items-center gap-3">
                   <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EAF5F2] text-[#148B76]">
@@ -803,7 +814,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                   <details
                     className="pk-additional-details mt-5 overflow-hidden rounded-2xl border border-[#E3EAF0] bg-[#FBFCFE]"
                   >
-                    <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-4">
+                    <summary data-action="additional_details" className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-4">
                       <span>
                         <span className="block text-sm font-extrabold text-[#20364D]">{t.additionalTitle}</span>
                         <span className="mt-1 block text-[11px] leading-5 text-[#8190A1]">{t.additionalHint}</span>
@@ -841,7 +852,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                       />
                       <span>
                         {t.privacyCheck}{" "}
-                        <button type="button" onClick={() => setLegalDocument("privacy")} className="font-bold text-[#087F78] underline">
+                        <button type="button" data-action="open_privacy" onClick={() => setLegalDocument("privacy")} className="font-bold text-[#087F78] underline">
                           {t.privacy}
                         </button>
                       </span>
@@ -856,7 +867,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                       />
                       <span>
                         {t.termsCheck}{" "}
-                        <button type="button" onClick={() => setLegalDocument("terms")} className="font-bold text-[#087F78] underline">
+                        <button type="button" data-action="open_terms" onClick={() => setLegalDocument("terms")} className="font-bold text-[#087F78] underline">
                           {t.terms}
                         </button>
                       </span>
@@ -918,8 +929,8 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                       {language === "hi" ? "ईमेल रिमाइंडर की पुष्टि नहीं हो सकी। आप Cashfree से भुगतान कर सकते हैं।" : "We couldn’t confirm the email reminder. You can still pay with Cashfree."}
                     </p>}
                     <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-                      <button type="button" disabled={busy} onClick={() => { checkoutOrder.current = null; setStep("form"); setError(""); }} className="h-12 rounded-xl border border-[#D6E0E9] px-5 text-sm font-bold text-[#43566D]">{t.editDetails}</button>
-                      <button type="button" onClick={startPayment} disabled={busy} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:opacity-60">{busy ? t.paymentProcessing : localPreview ? "Simulate successful payment" : t.payNow}<ArrowRight size={17} /></button>
+                      <button type="button" disabled={busy} data-action="edit_request" onClick={() => { checkoutOrder.current = null; setStep("form"); setError(""); }} className="h-12 rounded-xl border border-[#D6E0E9] px-5 text-sm font-bold text-[#43566D]">{t.editDetails}</button>
+                      <button type="button" data-action="pay" onClick={startPayment} disabled={busy} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:opacity-60">{busy ? t.paymentProcessing : localPreview ? "Simulate successful payment" : t.payNow}<ArrowRight size={17} /></button>
                     </div>
                   </div>
                 )}
@@ -935,14 +946,14 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                     <div className="p-5">
                       <div className="flex items-center justify-between rounded-xl border border-[#DCECE7] bg-[#F3FAF7] px-3 py-3">
                         <div><p className="text-[10px] font-bold uppercase tracking-wider text-[#668078]">Payment reference</p><p className="mt-1 break-all text-sm font-extrabold text-[#17365D]">{paymentDetails.paymentReference}</p></div>
-                        <button type="button" onClick={() => copyPaymentValue(paymentDetails.paymentReference, "reference")} className="ml-2 rounded-lg border border-[#C9DED6] bg-white px-3 py-2 text-xs font-bold text-[#176B5A]"><Copy size={13} className="mr-1 inline" />{copied === "reference" ? "Copied" : "Copy"}</button>
+                        <button type="button" data-action="copy_reference" onClick={() => copyPaymentValue(paymentDetails.paymentReference, "reference")} className="ml-2 rounded-lg border border-[#C9DED6] bg-white px-3 py-2 text-xs font-bold text-[#176B5A]"><Copy size={13} className="mr-1 inline" />{copied === "reference" ? "Copied" : "Copy"}</button>
                       </div>
                       <div className="mt-4 rounded-2xl border border-[#E4EAF0] bg-[#FAFCFD] p-4 text-center">
                         <p className="text-sm font-extrabold text-[#17365D]">Pay to {paymentDetails.payeeName}</p>
                         <p className="mt-1 text-xs text-[#64758A]">Scan this merchant QR using your UPI app</p>
                         <img src={paymentDetails.qrImage} alt="Merchant UPI QR code" className="mx-auto mt-4 h-52 w-52 rounded-xl border border-[#E5EAF0] bg-white object-contain p-2" onError={(e) => { e.currentTarget.style.display = "none"; }} />
                         <p className="mt-3 break-all text-sm font-bold text-[#17365D]">{paymentDetails.upiId}</p>
-                        <button type="button" onClick={() => copyPaymentValue(paymentDetails.upiId, "upi")} className="mt-2 rounded-lg border border-[#D8E2EA] bg-white px-3 py-2 text-xs font-bold text-[#43566D]"><Copy size={13} className="mr-1 inline" />{copied === "upi" ? "Copied" : "Copy UPI ID"}</button>
+                        <button type="button" data-action="copy_payment_address" onClick={() => copyPaymentValue(paymentDetails.upiId, "upi")} className="mt-2 rounded-lg border border-[#D8E2EA] bg-white px-3 py-2 text-xs font-bold text-[#43566D]"><Copy size={13} className="mr-1 inline" />{copied === "upi" ? "Copied" : "Copy UPI ID"}</button>
                         <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-left text-[11px] leading-5 text-amber-900">Before paying, confirm the payee name shown inside your UPI app matches <strong>{paymentDetails.payeeName}</strong> and the amount is exactly ₹{(paymentDetails.amount / 100).toFixed(2)}. If it does not match, do not pay and contact support.</p>
                       </div>
                       <div className="mt-4 flex items-center justify-between rounded-xl bg-[#F5F7FA] px-3 py-3">
@@ -951,17 +962,17 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                       </div>
                       {secondsLeft === 0 && <p className="mt-2 text-xs leading-5 text-amber-800">The suggested payment window has passed. This does not prove a payment failed. If you already paid, enter your UTR below and submit it for reconciliation. Do not pay again until you have checked with support.</p>}
                       {!showUtrForm ? (
-                        <button type="button" onClick={() => setShowUtrForm(true)} className="mt-5 h-12 w-full rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white">I've completed payment · Verify UTR</button>
+                        <button type="button" data-action="open_reference_form" onClick={() => setShowUtrForm(true)} className="mt-5 h-12 w-full rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white">I've completed payment · Verify UTR</button>
                       ) : (
                         <div className="mt-5 rounded-xl border border-[#DCE5ED] bg-[#F8FAFC] p-4">
                           <label className="mb-2 block text-sm font-bold text-[#17365D]">UPI transaction reference / UTR</label>
                           <input value={utr} onChange={(e) => { setUtr(e.target.value.replace(/[^A-Za-z0-9-]/g, "").slice(0, 35)); setStatusCheck(null); }} placeholder="Enter UPI transaction ID" autoComplete="off" className="h-12 w-full rounded-xl border border-[#D6E0E9] bg-white px-4 text-sm outline-none focus:border-teal-500" />
                           <p className="mt-2 text-xs leading-5 text-[#6B7C8F]">Find the UTR in your UPI app's transaction details. Never enter your UPI PIN, OTP or banking password. A UTR or screenshot is not proof of payment; our team checks the actual merchant account credit.</p>
-                          <button type="button" onClick={submitPaymentReference} disabled={busy || utr.trim().length < 8} className="mt-4 h-12 w-full rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:opacity-50">{busy ? "Submitting..." : "Submit UTR for verification"}</button>
+                          <button type="button" data-action="submit_payment_reference" onClick={submitPaymentReference} disabled={busy || utr.trim().length < 8} className="mt-4 h-12 w-full rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white disabled:opacity-50">{busy ? "Submitting..." : "Submit UTR for verification"}</button>
                         </div>
                       )}
                       <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#E3EAF0] bg-white p-3 text-[11px] leading-5 text-[#62748A]"><ShieldCheck size={17} className="mt-0.5 shrink-0 text-[#16856F]" /><p>Manual verification: your payment is not confirmed when you submit the UTR. We will verify the credit before creating your PAN-finding request. Please do not make a second payment while the first is being checked.</p></div>
-                      <button type="button" onClick={() => { setStep("review"); setPaymentDetails(null); setUtr(""); setStatusCheck(null); }} className="mt-4 w-full text-xs font-semibold text-[#52667D]">Back to review</button>
+                      <button type="button" data-action="return_review" onClick={() => { setStep("review"); setPaymentDetails(null); setUtr(""); setStatusCheck(null); }} className="mt-4 w-full text-xs font-semibold text-[#52667D]">Back to review</button>
                     </div>
                   </div>
                 )}
@@ -986,7 +997,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                         <p className="mt-2">Confirmation email: {form.email || result.email}</p>
                       </div>
                     )}
-                    <button type="button" onClick={() => checkPaymentStatus()} disabled={busy} className="mt-4 h-11 w-full rounded-xl border border-[#BBD8CD] bg-white px-4 text-sm font-bold text-[#176B5A] disabled:opacity-50">{busy ? "Checking..." : "Refresh payment status"}</button>
+                    <button type="button" data-action="check_status" onClick={() => checkPaymentStatus()} disabled={busy} className="mt-4 h-11 w-full rounded-xl border border-[#BBD8CD] bg-white px-4 text-sm font-bold text-[#176B5A] disabled:opacity-50">{busy ? "Checking..." : "Refresh payment status"}</button>
                     {autoChecking && <p className="mt-2 text-center text-[11px] text-[#718198]">Auto-refresh is on · every 5 seconds</p>}
                   </div>
                 )}
@@ -998,7 +1009,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
                 )}
 
                 {step === "form" && <button
-                  type="submit"
+                  data-action="review_request" type="submit"
                   disabled={busy || !privacyAccepted || !termsAccepted}
                   className="mt-6 flex h-[54px] w-full items-center justify-center gap-2 rounded-xl bg-[#17365D] px-5 text-sm font-bold text-white transition hover:bg-[#1E4A72] disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -1036,7 +1047,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
               <h2 id="legal-title" className="text-lg font-bold text-[#17365D]">
                 {legalDocument === "privacy" ? t.privacy : t.terms}
               </h2>
-              <button type="button" onClick={() => setLegalDocument(null)} aria-label={t.close}>
+              <button type="button" data-action="close_policy" onClick={() => setLegalDocument(null)} aria-label={t.close}>
                 <X size={22} />
               </button>
             </div>
@@ -1053,7 +1064,7 @@ export default function RequestPreview({ language = "en", onBack, initialValues 
             <div className="flex justify-end border-t border-slate-200 p-4">
               <button
                 type="button"
-                onClick={() => setLegalDocument(null)}
+                data-action="close_policy" onClick={() => setLegalDocument(null)}
                 className="rounded-lg bg-[#17365D] px-5 py-2.5 text-sm font-semibold text-white"
               >
                 {t.close}

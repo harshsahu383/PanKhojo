@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Clock3, RefreshCw, ShieldCheck, XCircle, Mail, ReceiptText } from 'lucide-react';
 
+import { purchase, track } from "./analytics.js";
 import { API } from "./api.js";
 
 export default function CashfreeReturn() {
@@ -26,13 +27,16 @@ export default function CashfreeReturn() {
       if (!response.ok || !data.payment) {
         if ([400, 404].includes(response.status)) setNeedsEmail(true);
         setAutoChecking(false);
+        if (!quiet) track("form_error", { form_name: "payment_confirmation" });
         setError(data.message || 'Unable to confirm payment. Please retry.');
         return;
       }
+      if (!quiet) track("form_submit", { form_name: "payment_confirmation" });
       setPayment(data.payment);
       if (data.payment.status === 'paid') setAutoChecking(false);
     } catch {
       setAutoChecking(false);
+      if (!quiet) track("form_error", { form_name: "payment_confirmation" });
       setError('Unable to check payment status. Please retry.');
     } finally {
       if (!quiet) setBusy(false);
@@ -55,6 +59,19 @@ export default function CashfreeReturn() {
   }, [autoChecking, orderId, check]);
 
   const paid = payment?.status === 'paid';
+  const paymentStatus = payment?.status;
+  useEffect(() => {
+    if (["created", "pending", "paid", "failed", "expired"].includes(paymentStatus)) {
+      track("payment_status", { payment_status: paymentStatus === "created" ? "pending" : paymentStatus });
+    }
+  }, [paymentStatus]);
+
+  useEffect(() => {
+    if (paid && payment?.paymentReference === orderId) {
+      void purchase(payment.paymentReference, payment.amount);
+    }
+  }, [paid, orderId, payment?.paymentReference, payment?.amount]);
+
   const failed = ['failed', 'expired'].includes(payment?.status);
   const pending = !paid && !failed && (payment?.status === 'created' || ['PENDING', 'NOT_ATTEMPTED', 'INCOMPLETE'].includes(payment?.gatewayPaymentStatus));
   const stillChecking = !paid && autoChecking;
@@ -138,9 +155,9 @@ export default function CashfreeReturn() {
           )}
 
           {!paid && !failed && (
-            <form onSubmit={(event) => { event.preventDefault(); setAutoChecking(false); check(); }} className="space-y-4">
+            <form data-form="payment_confirmation" onSubmit={(event) => { event.preventDefault(); setAutoChecking(false); check(); }} className="space-y-4">
               {needsEmail && <label className="block text-sm font-semibold text-[#24364B]">Registered email address<input required type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} className="mt-2 h-12 w-full rounded-xl border border-[#DCE5ED] px-4 outline-none focus:border-[#159B83]" placeholder="you@example.com" /></label>}
-              <button disabled={busy || !orderId || (needsEmail && !email)} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#17365D] text-sm font-bold text-white disabled:opacity-50">
+              <button data-action="check_payment" disabled={busy || !orderId || (needsEmail && !email)} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#17365D] text-sm font-bold text-white disabled:opacity-50">
                 <RefreshCw size={16} />{busy ? 'Checking with Cashfree…' : stillChecking ? 'Checking payment automatically…' : 'Check payment status'}
               </button>
             </form>
@@ -150,7 +167,7 @@ export default function CashfreeReturn() {
           {stillChecking && <p className="flex items-start gap-2 text-xs leading-5 text-[#718198]"><ShieldCheck size={16} className="shrink-0 text-[#159B83]" />{failed ? 'We received a failed-attempt update. We are briefly checking for any later successful retry before closing this confirmation.' : 'Cashfree webhooks are the primary confirmation source. This page refreshes your saved payment details every 15 seconds; backend reconciliation is used only if the webhook is delayed.'}</p>}
           {!paid && !autoChecking && <p className="text-xs leading-5 text-[#718198]">Automatic checking is paused. You can check again manually. If your bank account was debited, do not make another payment until the first transaction is confirmed.</p>}
 
-          <button type="button" onClick={() => window.location.assign('/')} className="h-11 w-full rounded-xl border border-[#DCE5ED] bg-white text-sm font-bold text-[#52667D]">Return to PANKhojo</button>
+          <button type="button" data-action="back_home" onClick={() => window.location.assign('/')} className="h-11 w-full rounded-xl border border-[#DCE5ED] bg-white text-sm font-bold text-[#52667D]">Return to PANKhojo</button>
         </div>
       </section>
     </main>
